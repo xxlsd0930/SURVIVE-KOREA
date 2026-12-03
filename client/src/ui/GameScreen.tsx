@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore, useSel, setState, getState, serverNow } from '../store';
 import { net } from '../net';
 import { session, leaveRoom } from '../session';
-import { Engine, tileRGB } from '../game/engine';
+import { Engine, tileRGB, HOSTILE_NPC } from '../game/engine';
 import { RegionSelect } from './RegionSelect';
 import { data, regionXY, itemName, profName } from '../data';
 import { WORLD_W, WORLD_H, OVERVIEW_SCALE } from '../../../shared/constants';
@@ -168,6 +168,13 @@ function Minimap() {
           const x = (mp.x - p.x) * sc + S / 2, y = (mp.y - p.y) * sc + S / 2;
           if (x < 0 || y < 0 || x > S || y > S) continue;
           g.fillStyle = '#6fbf5f'; g.fillRect(x - 2, y - 2, 4, 4);
+        }
+        // Phase 3 NPC: 적대 빨강·우호 하늘색 (시야 반경 안에서 받은 것만)
+        for (const n of e.npcs.values()) {
+          if (n.dead) continue;
+          const x = (n.x - p.x) * sc + S / 2, y = (n.y - p.y) * sc + S / 2;
+          if (x < 0 || y < 0 || x > S || y > S) continue;
+          g.fillStyle = HOSTILE_NPC.has(n.s) ? (n.s === 'monster' ? '#c070ff' : '#e04a3a') : '#7fd0ff'; g.fillRect(x - 1.5, y - 1.5, 3, 3);
         }
         for (const o of e.others.values()) { g.fillStyle = '#6fbf5f'; g.fillRect((o.x - p.x) * sc + S / 2 - 2, (o.y - p.y) * sc + S / 2 - 2, 4, 4); }
         // 발견한 차량
@@ -525,7 +532,8 @@ function DebugOverlay() {
       렌더 오브젝트 {d?.renderObjs} · 잔해 {d?.wrecks} · 차량 {d?.vehicles} · 엔티티 {d?.objs} · 주변 플레이어 {d?.others}<br />
       예측 오차 {d?.err.toFixed(3)} 타일 · 미확인 입력 {d?.pending} · 속도배율 {d?.sm?.toFixed(2)} · 달리기 {d?.cr ? 'O' : 'X'}<br />
       {ns.p3 ? <>서버 P3: 활성 청크 {ns.p3.hotChunks}+{ns.p3.warmChunks} · 소음 {ns.p3.noises} · 활성 갱신 {ns.p3.activeMs.toFixed(2)}ms<br />
-        재난 {ns.p3.disasters ?? '-'} (누적 {ns.p3.disastersTotal ?? '-'}, 연쇄 {ns.p3.chains ?? 0}/차단 {ns.p3.chainsBlocked ?? 0}) · 처리 {(ns.p3.disasterMs ?? 0).toFixed(2)}ms · 침수 {ns.p3.floodTiles ?? 0} · 화재 {ns.p3.fireTiles ?? 0} · 도로 차단 {ns.p3.roadBlocks ?? 0} · 영구 손상 {ns.p3.permTiles ?? 0}</> : '서버 P3: -'}
+        재난 {ns.p3.disasters ?? '-'} (누적 {ns.p3.disastersTotal ?? '-'}, 연쇄 {ns.p3.chains ?? 0}/차단 {ns.p3.chainsBlocked ?? 0}) · 처리 {(ns.p3.disasterMs ?? 0).toFixed(2)}ms · 침수 {ns.p3.floodTiles ?? 0} · 화재 {ns.p3.fireTiles ?? 0} · 도로 차단 {ns.p3.roadBlocks ?? 0} · 영구 손상 {ns.p3.permTiles ?? 0}<br />
+        NPC {ns.p3.npcs ?? '-'} (적대 {ns.p3.hostile ?? 0}·우호 {ns.p3.friendly ?? 0}) · 처리 {(ns.p3.npcMs ?? 0).toFixed(2)}ms · 판단 {ns.p3.npcThinks ?? 0}/틱 · 경로 {ns.p3.pathReq ?? 0}건 {(ns.p3.pathMs ?? 0).toFixed(2)}ms · 실패 {ns.p3.pathFail ?? 0} · 처치 {ns.p3.npcKilled ?? 0} · 화면 NPC {session.engine?.npcs.size ?? 0}</> : '서버 P3: -'}
     </div>
   );
 }

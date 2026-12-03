@@ -364,6 +364,21 @@ export const PROF_PAL: Record<string, Partial<CharPalette>> = {
   engineer: { jacket: '#5c4f82', pants: '#30303a', hat: { kind: 'hard', color: '#e8e8e0' } },
   unemployed: { jacket: '#6a6a6a', pants: '#3a3a40' },
 };
+// ---------------- Phase 3: NPC 외형 (임시 도트 — 사람 아틀라스에 색만 바꿔 씀) ----------------
+export const NPC_PAL: Record<string, CharPalette> = {
+  zombie: { jacket: '#4e5a44', pants: '#33372e', skin: '#8fa47a', hair: '#2a2a22', shoe: '#1a1a1a', style: null },
+  runner: { jacket: '#6a4a3a', pants: '#2e2a26', skin: '#9ab07e', hair: '#1a1a14', shoe: '#1a1a1a' },
+  brute: { jacket: '#5a3a3a', pants: '#2a2424', skin: '#7c9468', hair: '#141410', shoe: '#111', vest: '#4a2e2a' },
+  raider: { jacket: '#2a2a2e', pants: '#3a3226', skin: '#d4a682', hair: '#121212', shoe: '#111', hat: { kind: 'cap', color: '#8a1e1e' } },
+  armed: { jacket: '#3e4630', pants: '#2e3424', skin: '#c99a76', hair: '#121212', shoe: '#111', style: 'camo', vest: '#2c3428', hat: { kind: 'helmet', color: '#2e3424' } },
+  rioter: { jacket: '#5a2a5a', pants: '#2a2a30', skin: '#e0b48e', hair: '#2a1d14', shoe: '#222' },
+  monster: { jacket: '#3a1e4a', pants: '#2a1438', skin: '#6a4a8a', hair: '#1a0a24', shoe: '#120818', vest: '#4a2a5e' },
+  civilian: { jacket: '#8a8a7a', pants: '#3a3e4a', skin: '#e3b995', hair: '#3a2a1a', shoe: '#222' },
+  survivor: { jacket: '#6a5a3a', pants: '#34382c', skin: '#d8ab86', hair: '#121212', shoe: '#222', bag: true },
+  merchant: { jacket: '#7a5a2a', pants: '#3a3226', skin: '#d8ab86', hair: '#4a3a2a', shoe: '#222', hat: { kind: 'cap', color: '#c8b070' }, bag: true },
+  medic: { jacket: '#e6e6e0', pants: '#e6e6e0', skin: '#e0b48e', hair: '#1c1612', shoe: '#ddd', style: 'gown', vest: '#d8d8d0' },
+  rescuer: { jacket: '#e8741c', pants: '#2e3440', skin: '#d4a682', hair: '#121212', shoe: '#111', style: 'stripe', hat: { kind: 'hard', color: '#e8e8e0' } },
+};
 const SKIN = ['#e0b48e', '#d8ab86', '#e3b995', '#c99a76', '#d4a682'];
 const HAIR = ['#1c1612', '#2a1d14', '#121212', '#3a2a1a', '#4a3a2a'];
 /** 직업 + 장비 + 개인 변주로 팔레트 조립. eq = "무기|몸|머리|가방" */

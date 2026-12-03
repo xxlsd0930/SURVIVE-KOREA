@@ -7,6 +7,7 @@ import { SimCore, Character, TargetEnt, ID_TARGET, clamp } from './core';
 import { findInv, fitSlots, slotCount } from './InventorySystem';
 import { addXp, lvBonus } from './ProgressionSystem';
 import { maxHp, maxStamina, updateDerived } from './SurvivalSystem';
+import { isHostile, type Npc } from '../npc/NpcManager';
 
 type Part = 'weapon' | 'body' | 'head' | 'bag';
 const E = BAL.progression.effects;
@@ -196,48 +197,68 @@ export function attack(core: SimCore, c: Character, aim: number): { ok: boolean;
   core.noise.emit(now, c.x, c.y, ranged ? BAL.noise.gun : BAL.noise.melee, ranged ? 'gun' : 'melee', ranged ? 3 : 1, `atk:${c.pid}`);
   let total = 0;
   let hitT: TargetEnt | null = null;
+  let hitN: Npc | null = null, npcDmg = 0;
   for (let p = 0; p < pellets; p++) {
     const spread = ((wd as any)?.spread ?? 0) * (p === 0 ? 0 : (p % 2 ? 1 : -1) * Math.ceil(p / 2));
     const ang = aim + spread;
     const t = pickTarget(core, c, ang, range + 0.5, ranged);
     if (!t) continue;
     const dmg = W.dmg * dmgMul;
-    t.hp = Math.max(0, t.hp - dmg); t.lastHit = now; total += dmg; hitT = t;
+    if (t.kind === 'n') {
+      // Phase 3: 적대 NPC (우호 NPC 는 후보에서 빠진다). 피해·사망·전리품은 NpcManager 가 처리
+      const got = core.npcs!.damage(t.n, dmg, c, ranged ? 'gun' : 'melee');
+      npcDmg += got; hitN = t.n;
+      continue;
+    }
+    t.t.hp = Math.max(0, t.t.hp - dmg); t.t.lastHit = now; total += dmg; hitT = t.t;
   }
   if (hitT) {
     core.fx(hitT.x, hitT.y, 'hit', { id: hitT.id, amount: Math.round(total) });
     addXp(core, c, 'combat', total / BAL.progression.xp.hitDmgPerXp, `hit:${hitT.id}`);
     if (hitT.hp <= 0) hitT.hp = hitT.maxHp; // 표적은 쓰러지면 바로 복구
   }
+  if (hitN && npcDmg > 0) addXp(core, c, 'combat', npcDmg / BAL.progression.xp.hitDmgPerXp, `hitnpc:${hitN.def.id}`);
   // 내구도
-  if (ws && wd && hitT) {
+  if (ws && wd && (hitT || hitN)) {
     ws.d = Math.max(0, (ws.d ?? 100) - (wd.wear ?? 1) * Math.max(0.5, 1 - lvBonus(c, 'combat') * E.combatWearPerLv) * (c.prof.bonus.weaponWearMul ?? 1));
     if (ws.d <= 0) { c.equip.weapon = null; core.toast(c.pid, `${ITEMS[ws.id]?.name ?? '무기'}가 부서졌습니다.`); updateDerived(core, c); }
     core.markDirty(c);
   }
-  return { ok: true, msg: hitT ? undefined : '빗나감' };
+  return { ok: true, msg: hitT || hitN ? undefined : '빗나감' };
 }
 
-function pickTarget(core: SimCore, c: Character, ang: number, range: number, ranged: boolean): TargetEnt | null {
-  let best: TargetEnt | null = null, bd = 1e9;
+type Pick = { kind: 't'; t: TargetEnt } | { kind: 'n'; n: Npc };
+/** 공격 대상: 연습용 표적 + 적대 NPC (Phase 3). 가장 가까운 하나, 벽 너머 불가. 플레이어는 대상이 아님 (Phase 4) */
+function pickTarget(core: SimCore, c: Character, ang: number, range: number, ranged: boolean): Pick | null {
+  let best: Pick | null = null, bd = 1e9;
   const arc = (BAL.combat.meleeArcDeg / 2) * Math.PI / 180;
-  for (const t of core.targets) {
-    const dx = t.x - c.x, dy = t.y - c.y;
+  const ok = (x: number, y: number, rad: number) => {
+    const dx = x - c.x, dy = y - c.y;
     const d = Math.hypot(dx, dy);
-    if (d > range || d >= bd) continue;
+    if (d > range + rad - 0.5 || d >= bd) return -1;
     if (ranged) {
-      // 광선과 표적 원(반지름 0.5)의 최근접 거리
+      // 광선과 대상 원의 최근접 거리
       const along = dx * Math.cos(ang) + dy * Math.sin(ang);
-      if (along < 0) continue;
+      if (along < 0) return -1;
       const perp = Math.abs(-dx * Math.sin(ang) + dy * Math.cos(ang));
-      if (perp > 0.5 * MAP_SCALE * 0.5 + 0.25) continue;
+      if (perp > rad) return -1;
     } else {
       let da = Math.atan2(dy, dx) - ang;
       da = Math.atan2(Math.sin(da), Math.cos(da));
-      if (Math.abs(da) > arc && d > 0.8) continue;
+      if (Math.abs(da) > arc && d > 0.8) return -1;
     }
-    if (!lineClear(core.get, c.x, c.y, t.x, t.y)) continue;
-    best = t; bd = d;
+    if (!lineClear(core.get, c.x, c.y, x, y)) return -1;
+    return d;
+  };
+  for (const t of core.targets) { const d = ok(t.x, t.y, 0.5 * MAP_SCALE * 0.5 + 0.25); if (d >= 0) { best = { kind: 't', t }; bd = d; } }
+  if (core.npcs) {
+    const near: Npc[] = [];
+    core.npcs.near(c.x, c.y, range + 1, near);
+    for (const n of near) {
+      if (n.state === 'dead' || !isHostile(n)) continue;
+      const d = ok(n.x, n.y, n.r + 0.3);
+      if (d >= 0) { best = { kind: 'n', n }; bd = d; }
+    }
   }
   return best;
 }

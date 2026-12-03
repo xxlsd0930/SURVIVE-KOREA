@@ -73,6 +73,10 @@ export const sfx = {
       case 'error': tone(160, 0.12, 'square', 0.05 * v); break;
       case 'step': noise(0.03, 0.03 * v, 800, 0, 2500); break;
       // Phase 3 재난: 경보음은 '재난 경보' 음량, 천둥은 효과음 음량
+      case 'npcHit': noise(0.06, 0.22 * v, 400, 0, 2200); tone(110, 0.08, 'square', 0.08 * v, -40); break;
+      case 'npcDie': tone(150, 0.5, 'sawtooth', 0.07 * v, -80); noise(0.25, 0.08 * v, 150, 0.05, 900); break;
+      case 'bite': noise(0.1, 0.25 * v, 900, 0, 3000); tone(90, 0.12, 'square', 0.08 * v, -30); break;
+      case 'shot': noise(0.18, 0.45 * v, 150, 0, 7000); tone(70, 0.15, 'square', 0.1 * v, -40); break;
       case 'thunder': noise(1.2, 0.3 * v, 40, 0, 600); noise(0.25, 0.2 * v, 200, 0, 3000); break;
       case 'alert': { const a = alertVol; if (a <= 0) break; for (let i = 0; i < 3; i++) { tone(880, 0.22, 'square', 0.09, 0, i * 0.5, alertOut); tone(660, 0.22, 'square', 0.09, 0, i * 0.5 + 0.25, alertOut); } break; }
       case 'alertSoft': { const a = alertVol; if (a <= 0) break; tone(740, 0.25, 'sine', 0.1, 0, 0, alertOut); tone(988, 0.3, 'sine', 0.08, 0, 0.22, alertOut); break; }

@@ -27,6 +27,9 @@ const NEAR_CHAT = 30;
 const DISASTERS_ON = process.env.SK_DISASTERS !== '0';
 /** Phase 3: 재난 디렉터(랜덤 발생). SK_DIRECTOR=0 이면 강제 발생(개발 훅)만 */
 const DIRECTOR_ON = process.env.SK_DIRECTOR !== '0';
+/** Phase 3: NPC (SK_NPCS=0 끔) · 자연 발생 좀비 (SK_AMBIENT=0 끔 — 브라우저 점검처럼 강제 생성만 쓰고 싶을 때) */
+const NPCS_ON = process.env.SK_NPCS !== '0';
+const AMBIENT_ON = process.env.SK_AMBIENT !== '0';
 /** 컨테이너 엔티티 스냅샷 반경 (VIEW_RADIUS 이하) */
 const CONTAINER_VIEW = Math.min(VIEW_RADIUS, envNum('CONTAINER_VIEW', 24));
 
@@ -68,7 +71,7 @@ export class Room {
       .then((w) => {
         if (this.phase === 'ended') return;
         this.world = w;
-        this.sim = new GameSim(w, { seed: this.seed, practice: this.mode === 'practice', now: () => this.elapsedSec(), disasters: DISASTERS_ON, director: DIRECTOR_ON });
+        this.sim = new GameSim(w, { seed: this.seed, practice: this.mode === 'practice', now: () => this.elapsedSec(), disasters: DISASTERS_ON, director: DIRECTOR_ON, npcs: NPCS_ON, ambientNpcs: AMBIENT_ON });
         this.genProgress = null;
         this.phase = 'lobby';
         this.broadcastLobby();
@@ -329,6 +332,29 @@ export class Room {
         break;
       }
       case 'disasterInfo': res = { ok: true, stats: this.sim.disasters?.stats() ?? null, list: this.sim.disasters?.list.map(x => this.sim!.disasters!.view(x, false)) ?? [] }; break;
+      // ---- Phase 3 NPC 개발 훅 ----
+      case 'spawnNpc': {
+        const npcs = this.sim.npcs;
+        if (!npcs) { res = { ok: false, msg: 'npcs off' }; break; }
+        const id = typeof d.id === 'string' ? d.id : 'zombie';
+        const cnt = Math.max(1, Math.min(30, num(d.n, 1)));
+        const dist = Math.max(1, Math.min(60, num(d.dist, 8)));
+        const made: number[] = [];
+        for (let k = 0; k < cnt * 6 && made.length < cnt; k++) {
+          const a = (k / cnt) * Math.PI * 2 + k * 0.37, r = dist * (0.8 + 0.4 * ((k * 7) % 5) / 4);
+          const n = npcs.spawn(id, Math.floor(p.x + Math.cos(a) * r) + 0.5, Math.floor(p.y + Math.sin(a) * r) + 0.5, { force: true });
+          if (n) made.push(n.id);
+        }
+        res = { ok: made.length > 0, ids: made };
+        break;
+      }
+      case 'npcInfo': {
+        const npcs = this.sim.npcs;
+        const list = npcs ? [...npcs.npcs.values()].filter(n => Math.hypot(n.x - p.x, n.y - p.y) < num(d.r, 40)).slice(0, 40).map(n => ({ id: n.id, t: n.def.id, x: Math.round(n.x * 10) / 10, y: Math.round(n.y * 10) / 10, hp: Math.round(n.hp), st: n.state, tg: n.target, dropped: n.dropped })) : [];
+        res = { ok: !!npcs, stats: npcs?.stats2(), list };
+        break;
+      }
+      case 'clearNpcs': { const npcs = this.sim.npcs; let k = 0; if (npcs) for (const n of [...npcs.npcs.values()]) if (!n.persistent) { npcs.npcs.delete(n.id); npcs.grid.remove(n); k++; } res = { ok: true, removed: k }; break; }
       case 'timeWarp': { const sec = num(d.sec, 0); if (sec > 0 && sec <= 1800) { this.startedAt -= sec * 1000; res = { ok: true, elapsed: this.elapsedSec() }; } else res = { ok: false }; break; }
       case 'tile': { const tx = num(d.x, p.x), ty = num(d.y, p.y); res = { ok: true, t: this.world!.get(tx, ty) }; break; }
       // 순간이동: 테스트에서 길찾기 없이 대상 옆에 서기 위함. GameSim 공개 API 에 없어서 내부 상태를 직접 바꾼다(테스트 전용).

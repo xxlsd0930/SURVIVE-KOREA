@@ -84,6 +84,8 @@ export class SimCore {
   containers: ContainerEnt[] = [];
   drops = new Map<number, DropEnt>();
   targets: TargetEnt[] = [];
+  /** Phase 3 NPC 관리자 (GameSim 이 opts.npcs 일 때 연결) */
+  npcs: import('../npc/NpcManager').NpcManager | null = null;
   vehicles = new Map<number, VehicleEnt>();
   pumpStock = new Map<number, number>();
   events: { to: SimEvent['to']; msg: S2C }[] = [];

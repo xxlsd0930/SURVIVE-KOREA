@@ -17,6 +17,7 @@ import { applyDamage } from './DamageSystem';
 import { canSpawn as canSpawnFn, spawn as spawnFn } from './RespawnSystem';
 import { ITEMS } from '../data';
 import { DisasterManager } from '../disaster/DisasterManager';
+import { NpcManager } from '../npc/NpcManager';
 
 export interface SimInput { seq: number; mx: number; my: number; run: boolean; aim: number; thr?: number; steer?: number; brake?: boolean }
 export type { SimEvent };
@@ -30,13 +31,29 @@ export class GameSim {
 
   /** Phase 3 재난 관리자 (opts.disasters 이고 월드가 지형 변경(set)을 지원할 때만) */
   readonly disasters: DisasterManager | null = null;
+  /** Phase 3 NPC (opts.npcs) */
+  readonly npcs: NpcManager | null = null;
 
-  constructor(world: SimWorld, opts: { seed: number; practice: boolean; now: () => number; disasters?: boolean; director?: boolean }) {
+  constructor(world: SimWorld, opts: { seed: number; practice: boolean; now: () => number; disasters?: boolean; director?: boolean; npcs?: boolean; ambientNpcs?: boolean }) {
     this.core = new SimCore(world, opts.seed, opts.practice, opts.now);
     initContainers(this.core);
     this.vehicleInit = initVehicles(this.core);
     initTargets(this.core);
     if (opts.disasters && typeof world.set === 'function') { this.disasters = new DisasterManager(this.core); this.disasters.director.enabled = !!opts.director; }
+    if (opts.npcs) {
+      const npcs = new NpcManager(this.core);
+      this.npcs = npcs; this.core.npcs = npcs;
+      npcs.ambientEnabled = opts.ambientNpcs !== false;
+      const dm = this.disasters;
+      if (dm) {
+        // 재난 spawn 효과 연결 → 디렉터 후보에 NPC 등장 재난(좀비 확산·폭동·약탈·무장 세력·괴생명체)이 포함된다
+        dm.npcSpawn = (d, e) => { npcs.spawnForDisaster(d, e); };
+        dm.effects.add('spawn');
+        npcs.zoneZombie = (x, y) => dm.zoneAt(x, y).zombie;
+        npcs.disasterAlive = id => dm.list.some(d => d.id === id && !d.ended);
+        npcs.seoulBias = () => dm.director.step(this.core.now()).seoulBias ?? 1;
+      }
+    }
   }
 
   /** Phase 3 재난이 덮어쓸 환경 함수 */
@@ -125,6 +142,7 @@ export class GameSim {
     }
     tickVehicles(core, dt);
     this.disasters?.tick();
+    this.npcs?.tick(dt);
     for (const c of core.chars.values()) {
       if (!c.alive) continue;
       if (!c.gotInput || c.vehicle !== null) { c.moving = false; c.running = false; c.m = 0; }
@@ -179,6 +197,7 @@ export class GameSim {
       case 'repairVehicle': return repairVehicle(core, c, a.vehicle);
       case 'horn': return horn(core, c);
       case 'attack': return attack(core, c, a.aim);
+      case 'talk': return this.npcs ? this.npcs.interact(c, a.npc) : { ok: false, msg: 'NPC 없음' };
       default: return { ok: false, msg: '알 수 없는 행동' };
     }
   }
@@ -321,6 +340,7 @@ export class GameSim {
     for (const c of containersNear(core, x, y, r)) out.push({ i: c.id, k: 'c', x: c.x, y: c.y, s: c.kind, f: (c.searched ? 1 : 0) | (c.items && !c.items.length ? 2 : 0) });
     for (const d of core.drops.values()) if (Math.abs(d.x - x) <= r && Math.abs(d.y - y) <= r) out.push({ i: d.id, k: 'd', x: Math.round(d.x * 100) / 100, y: Math.round(d.y * 100) / 100, n: d.name, f: d.items.length ? 0 : 2 });
     for (const t of core.targets) if (Math.abs(t.x - x) <= r && Math.abs(t.y - y) <= r) out.push({ i: t.id, k: 't', x: t.x, y: t.y, h: Math.round((t.hp / t.maxHp) * 100) });
+    if (this.npcs) { const near: import('../npc/NpcManager').Npc[] = []; this.npcs.near(x, y, r, near); for (const n of near) out.push(this.npcs.view(n)); }
     return out;
   }
 
@@ -375,6 +395,7 @@ export class GameSim {
     return {
       hotChunks: core.active.hotChunks, warmChunks: core.active.warmChunks, noises: core.noise.list.length, noisesEmitted: core.noise.emitted,
       activeMs: r2(p.activeMs), npcMs: r2(p.npcMs), npcThinks: p.npcThinks, pathReq: p.pathReq, pathMs: r2(p.pathMs), disasterMs: r2(p.disasterMs), mutatedTiles: p.mutatedTiles,
+      ...(this.npcs ? (() => { const s = this.npcs!.stats2(); return { npcs: s.npcs, hostile: s.hostile, friendly: s.friendly, npcKilled: s.killed, npcDrops: s.drops, npcSpawned: s.spawned, npcDespawned: s.despawned, bites: s.bites, npcShots: s.shots, vehicleHits: s.vehicleHits, pathFail: s.pathFail }; })() : {}),
       ...(this.disasters ? (() => { const d = this.disasters!.stats(); return { disasters: d.active, disastersTotal: d.created, chains: d.chains, chainsBlocked: d.chainsBlocked, floodTiles: d.flood + d.shallow, fireTiles: d.fire, roadBlocks: d.road, permTiles: d.perm }; })() : {}),
     };
   }

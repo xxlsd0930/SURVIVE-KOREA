@@ -17,7 +17,7 @@ const PORT = Number(process.env.PORT ?? 8080);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const DB_FILE = process.env.DB_FILE || path.join(ROOT_DIR, 'var', 'survive.db');
-const DATA_WHITELIST = new Set(['regions.json', 'geo.json', 'items.json', 'professions.json']); // balance.json 은 비공개
+const DATA_WHITELIST = new Set(['regions.json', 'geo.json', 'items.json', 'professions.json', 'npcs.json']); // balance.json 은 비공개
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.map': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg',

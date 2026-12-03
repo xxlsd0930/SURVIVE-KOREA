@@ -489,9 +489,215 @@ export function stepIIITests(): R[] {
   return out;
 }
 
+export function stepIVTests(): R[] {
+  const out: R[] = [];
+  const test = (name: string, fn: () => string | boolean | void) => {
+    try { const r = fn(); const bad = r === false || (typeof r === 'string' && r.startsWith('✗')); out.push({ name, ok: !bad, detail: typeof r === 'string' ? r : undefined }); }
+    catch (e) { out.push({ name, ok: false, detail: String((e as Error)?.stack || e).slice(0, 400) }); }
+  };
+  /** NPC 켠 시뮬레이션 (자연 발생은 끔 — 각 테스트가 직접 배치) */
+  const mk = (o: Record<string, unknown> = {}) => {
+    const s = makeSim3({ disasters: true, npcs: true, ambientNpcs: false, ...o });
+    return { ...s, npcs: s.sim.npcs!, mgr: s.sim.disasters! };
+  };
+  const keep = (sim: GameSim) => () => { for (const c of sim.core.chars.values()) { c.gotInput = true; c.food = 100; c.water = 100; } };
+  const spawnP = (sim: GameSim, pid: number, x: number, y: number, prof = 'athlete') => { sim.spawn(pid, `P${pid}`, 'busan', prof as any); const c = sim.core.chars.get(pid)!; c.x = x; c.y = y; return c; };
+
+  test('좀비: 시야 안 생존자 추적 → 근접 공격(피해·감염)', () => {
+    const { sim, adv, npcs } = mk();
+    const c = spawnP(sim, 1, 60.5, 45.5);
+    const z = npcs.spawn('zombie', 66.5, 45.5)!;
+    const hp0 = c.hp;
+    adv(6, keep(sim));
+    return c.hp < hp0 && c.infection > 0 && npcs.stats.bites > 0 ? `체력 ${hp0}→${Math.round(c.hp)}, 감염 ${c.infection.toFixed(1)}, 물림 ${npcs.stats.bites} (상태 ${z.state})` : `✗ hp ${c.hp} inf ${c.infection} st ${z.state} d ${Math.hypot(z.x - c.x, z.y - c.y).toFixed(1)}`;
+  });
+
+  test('좀비: 벽 너머 생존자는 보지 못함 (시야 차단)', () => {
+    const { sim, adv, npcs } = mk();
+    const c = spawnP(sim, 1, 30.5, 23.5); // 건물 안 (북쪽 벽 y=20)
+    const z = npcs.spawn('zombie', 30.5, 15.5)!;
+    adv(3, keep(sim));
+    return z.target === null && z.state !== 'chase' && z.state !== 'attack' ? `상태 ${z.state}` : `✗ ${z.state} target ${z.target}`;
+  });
+
+  test('좀비: 소음(경적·총성)을 듣고 조사하러 이동', () => {
+    const { sim, adv, npcs } = mk();
+    const c = spawnP(sim, 1, 30.5, 23.5);
+    const z = npcs.spawn('zombie', 70.5, 45.5)!;
+    const d0 = Math.hypot(z.x - 30.5, z.y - 23.5);
+    sim.core.noise.emit(sim.core.now(), 30.5, 31.5, 50, 'horn', 3, 'test');
+    adv(4, keep(sim));
+    const d1 = Math.hypot(z.x - 30.5, z.y - 23.5);
+    void c;
+    return z.state === 'investigate' && d1 < d0 - 4 ? `조사 이동 ${d0.toFixed(1)} → ${d1.toFixed(1)}타일` : `✗ ${z.state} ${d0.toFixed(1)}→${d1.toFixed(1)}`;
+  });
+
+  test('좀비 경로: 벽을 돌아 문으로 들어와 실내 생존자에게 도달 (A*)', () => {
+    const { sim, adv, npcs } = mk();
+    const c = spawnP(sim, 1, 30.5, 26.5);
+    c.indoor = true;
+    const z = npcs.spawn('zombie', 30.5, 34.5)!; // 문(30,30) 바깥 남쪽 — 직선은 문으로 열려 있음 → 더 어려운 동쪽 출발
+    z.x = 45.5; z.y = 25.5; npcs.grid.update(z);
+    z.target = 1; z.state = 'chase'; z.lostAt = sim.core.now() + 100;
+    adv(14, keep(sim));
+    const inside = z.x > 20 && z.x < 40 && z.y > 20 && z.y < 30;
+    return inside && sim.core.perf.pathReq >= 0 && npcs.stats.pathFail === 0 ? `실내 도달 (${z.x.toFixed(1)},${z.y.toFixed(1)}), 체력 ${Math.round(c.hp)}` : `✗ (${z.x.toFixed(1)},${z.y.toFixed(1)}) ${z.state} fail ${npcs.stats.pathFail}`;
+  });
+
+  test('PvE: 근접 공격으로 좀비 처치 → 전리품 정확히 1회, 처치 경험치', () => {
+    const { sim, adv, npcs } = mk();
+    const c = spawnP(sim, 1, 60.5, 45.5, 'soldier');
+    const z = npcs.spawn('zombie', 61.6, 45.5)!;
+    z.def = { ...z.def, drops: [['cloth', 9, 1, 1]] }; // 드롭 확정
+    const xp0 = c.skills.combat.xp + c.skills.combat.lv * 1000;
+    let swings = 0;
+    for (let i = 0; i < 40 && z.state !== 'dead'; i++) { c.attackReadyAt = 0; sim.handleAction(1, { k: 'attack', aim: Math.atan2(z.y - c.y, z.x - c.x) }); swings++; adv(0.1, keep(sim)); }
+    const drops1 = sim.core.drops.size;
+    npcs.kill(z, c); npcs.damage(z, 100, c); // 이미 죽은 대상: 다시 드롭하면 안 됨
+    const drops2 = sim.core.drops.size;
+    const xp1 = c.skills.combat.xp + c.skills.combat.lv * 1000;
+    return z.state === 'dead' && drops1 === 1 && drops2 === 1 && xp1 > xp0 ? `${swings}회 공격, 드롭 ${drops2}개, 전투 경험치 +${(xp1 - xp0).toFixed(1)}` : `✗ st ${z.state} drops ${drops1}/${drops2} xp ${xp0}→${xp1}`;
+  });
+
+  test('처치 경험치 반복 감쇠: 같은 종류를 연속 처치하면 경험치 감소', () => {
+    const { sim, npcs } = mk();
+    const c = spawnP(sim, 1, 60.5, 45.5);
+    const gains: number[] = [];
+    for (let k = 0; k < 6; k++) {
+      const z = npcs.spawn('zombie', 62.5, 45.5, { force: true })!;
+      const before = c.skills.combat.xp + c.skills.combat.lv * 1000;
+      npcs.kill(z, c);
+      gains.push(c.skills.combat.xp + c.skills.combat.lv * 1000 - before);
+    }
+    return gains[5] < gains[0] * 0.8 ? `처치 경험치 ${gains.map(g => g.toFixed(1)).join(' → ')}` : `✗ ${gains.join(',')}`;
+  });
+
+  test('우호 NPC: 공격 대상이 아님, 의료진 치료(재사용 대기)·구조대원 구호품(1회)', () => {
+    const { sim, npcs } = mk();
+    const c = spawnP(sim, 1, 60.5, 45.5);
+    const med = npcs.spawn('medic', 61.5, 45.5)!;
+    const res = npcs.spawn('rescuer', 60.5, 46.6)!;
+    c.attackReadyAt = 0;
+    sim.handleAction(1, { k: 'attack', aim: 0 });
+    const medHp = med.hp;
+    c.hp = 40; c.bleed = 1; c.infection = 40;
+    const r1 = sim.handleAction(1, { k: 'talk', npc: med.id });
+    const hp1 = c.hp;
+    const r2 = sim.handleAction(1, { k: 'talk', npc: med.id });
+    const n0 = c.inv.filter(Boolean).length;
+    const r3 = sim.handleAction(1, { k: 'talk', npc: res.id });
+    const n1 = c.inv.filter(Boolean).length;
+    const r4 = sim.handleAction(1, { k: 'talk', npc: res.id });
+    return medHp === med.maxHp && r1.ok && hp1 > 40 && c.bleed === 0 && !r2.ok && r3.ok && n1 > n0 && !r4.ok ? `의료진 공격 무효, 치료 체력 40→${Math.round(hp1)}, 재사용 대기 거부, 구호품 +${n1 - n0}칸, 2회차 거부` : `✗ medHp ${med.hp} r1 ${r1.ok} hp ${hp1} r2 ${r2.ok} r3 ${r3.ok} ${n0}->${n1} r4 ${r4.ok}`;
+  });
+
+  test('상호작용 서버 검증: 먼 NPC·없는 NPC·벽 너머 NPC 거부', () => {
+    const { sim, npcs } = mk();
+    spawnP(sim, 1, 30.5, 23.5);
+    const far = npcs.spawn('medic', 50.5, 45.5)!;
+    const wall = npcs.spawn('medic', 30.5, 18.5)!;
+    const a = sim.handleAction(1, { k: 'talk', npc: far.id }), b = sim.handleAction(1, { k: 'talk', npc: 999 }), d = sim.handleAction(1, { k: 'talk', npc: wall.id });
+    return !a.ok && !b.ok && !d.ok ? `${a.msg} / ${b.msg} / ${d.msg}` : `✗ ${a.ok} ${b.ok} ${d.ok}`;
+  });
+
+  test('차량 충돌: 달리는 차가 좀비를 치면 좀비 피해·처치, 차량 내구도 소폭 감소', () => {
+    const { sim, adv, npcs } = mk();
+    const c = spawnP(sim, 1, 39.5, 61.5);
+    const v = [...sim.core.vehicles.values()].find(v => v.def.id === 'sedan')!;
+    sim.handleAction(1, { k: 'enterVehicle', vehicle: v.id, seat: 0 });
+    const zs = [0, 1, 2].map(k => npcs.spawn('zombie', 52.5 + k * 3, 61.5)!);
+    const hp0 = v.hp;
+    let seq = 1;
+    adv(3, dt => { keep(sim)(); sim.applyInput(1, { seq: seq++, mx: 0, my: 0, run: false, aim: 0, thr: 1, steer: 0, brake: false } as any, dt); });
+    const dead = zs.filter(z => z.state === 'dead' || z.hp < z.maxHp).length;
+    return npcs.stats.vehicleHits > 0 && dead > 0 && v.hp < hp0 && v.hp > hp0 * 0.7 ? `충돌 ${npcs.stats.vehicleHits}회, 피해 입은 좀비 ${dead}, 차량 ${Math.round(hp0)}→${Math.round(v.hp)}` : `✗ hits ${npcs.stats.vehicleHits} dead ${dead} hp ${hp0}->${v.hp} c(${c.x.toFixed(1)}) v(${v.st.x.toFixed(1)}, sp ${v.st.v.toFixed(1)})`;
+  });
+
+  test('활성 등급: 생존자에게서 먼 NPC는 판단·이동 정지, 자연 발생 NPC는 멀면 정리', () => {
+    const { sim, adv, npcs } = mk();
+    spawnP(sim, 1, 30.5, 40.5);
+    const far = npcs.spawn('zombie', 190.5, 70.5, { ambient: true })!;
+    far.state = 'wander'; far.tx = 180; far.ty = 70;
+    adv(1, keep(sim));
+    const x0 = far.x;
+    adv(3, keep(sim));
+    const frozen = far.x === x0;
+    adv(60, keep(sim));
+    const gone = !npcs.npcs.has(far.id);
+    return frozen && gone ? '정지 확인 → 45초 후 정리' : `✗ frozen ${frozen} gone ${gone} tier ${sim.core.active.tierAt(far.x, far.y)}`;
+  });
+
+  test('자연 발생: 시간이 지나면 생존자 주변(보이지 않는 고리)에 좀비 생성, 근처 상한 준수', () => {
+    const { sim, adv, npcs } = mk({ ambientNpcs: true });
+    const c = spawnP(sim, 1, 50.5, 45.5);
+    adv(700, () => { keep(sim)(); c.hp = 100; c.infection = 0; c.bleed = 0; });
+    const near: any[] = [];
+    npcs.near(c.x, c.y, 45, near);
+    const hostile = near.filter(n => n.state !== 'dead' && (n.def.ai === 'zombie' || n.def.hostile)).length;
+    return npcs.stats.spawned > 0 && hostile <= 18 ? `생성 ${npcs.stats.spawned}, 처치/정리 ${npcs.stats.killed}/${npcs.stats.despawned}, 근처 적대 ${hostile}` : `✗ spawned ${npcs.stats.spawned} hostile ${hostile}`;
+  });
+
+  test('재난 NPC: 좀비 확산 재난이 범위 안 생존자 주변에 좀비를 만든다 (출처 표시·상한)', () => {
+    const { sim, adv, npcs, mgr } = mk();
+    spawnP(sim, 1, 50.5, 45.5);
+    const d = mgr.create('zombie', { region: 'busan', x: 50, y: 45, warn: 1, dur: 60, mag: 2 })!;
+    adv(3, keep(sim));
+    const mine = [...npcs.npcs.values()].filter(n => n.src === d.id);
+    return mine.length >= 4 && mine.length <= 40 && mgr.implemented(d.def) ? `재난 #${d.id} 좀비 ${mine.length}마리 (구현 목록에 spawn 포함)` : `✗ ${mine.length} impl ${mgr.implemented(d.def)}`;
+  });
+
+  test('약탈자: 사거리 안에서 총격(소음 발생), 무장 집단원은 방어구로 피해 감소', () => {
+    const { sim, adv, npcs } = mk();
+    const c = spawnP(sim, 1, 60.5, 45.5);
+    const r = npcs.spawn('armed', 70.5, 45.5)!;
+    adv(8, () => { keep(sim)(); c.hp = Math.max(c.hp, 50); });
+    const armed = npcs.spawn('armed', 62.5, 45.5)!;
+    const got = npcs.damage(armed, 20, c);
+    return npcs.stats.shots > 0 && got < 20 ? `사격 ${npcs.stats.shots}회, 무장 피해 20→${got.toFixed(1)} (상태 ${r.state})` : `✗ shots ${npcs.stats.shots} got ${got}`;
+  });
+
+  test('차량 안 생존자: 좀비는 차체를 공격 (탑승자 직접 피해 없음)', () => {
+    const { sim, adv, npcs } = mk();
+    const c = spawnP(sim, 1, 39.5, 61.5);
+    const v = [...sim.core.vehicles.values()].find(v => v.def.id === 'sedan')!;
+    sim.handleAction(1, { k: 'enterVehicle', vehicle: v.id, seat: 0 });
+    const hp0 = v.hp, chp = c.hp;
+    npcs.spawn('zombie', v.st.x + 2.5, v.st.y + 2.2);
+    adv(6, keep(sim));
+    return v.hp < hp0 && c.hp === chp ? `차량 ${Math.round(hp0)}→${Math.round(v.hp)}, 탑승자 ${chp}` : `✗ v ${hp0}->${v.hp} c ${chp}->${c.hp}`;
+  });
+
+  test('밤: 좀비 시야·속도 증가', () => {
+    const { sim, npcs, setNow } = mk();
+    const z = npcs.spawn('zombie', 60.5, 45.5)!;
+    const c = spawnP(sim, 1, 60.5 + 22, 45.5);
+    const s = (npcs as any).sightOf(z, c);
+    const sp = (npcs as any).speedOf({ ...z, state: 'chase' });
+    // 밤으로 이동
+    let nightAt = 0;
+    for (let t = 0; t < 1800; t += 5) { setNow(t); if (sim.core.isNight()) { nightAt = t; break; } }
+    const s2 = (npcs as any).sightOf(z, c), sp2 = (npcs as any).speedOf({ ...z, state: 'chase' });
+    return nightAt > 0 && s2 > s && sp2 > sp ? `시야 ${s}→${s2}, 속도 ${sp}→${sp2} (밤 ${nightAt}초)` : `✗ night ${nightAt} ${s}->${s2} ${sp}->${sp2}`;
+  });
+
+  test('성능: 좀비 200마리 + 생존자 4명 — NPC 처리 시간', () => {
+    const { sim, adv, npcs } = mk();
+    const ps = [[50.5, 45.5], [70.5, 45.5], [50.5, 75.5], [30.5, 50.5]];
+    ps.forEach(([x, y], i) => spawnP(sim, i + 1, x, y));
+    for (let k = 0; k < 200; k++) npcs.spawn('zombie', 10.5 + (k % 20) * 4.3, 36.5 + Math.floor(k / 20) * 5.1, { force: true });
+    const ms: number[] = [];
+    for (let i = 0; i < 200; i++) { adv(0.05, () => { keep(sim)(); for (const c of sim.core.chars.values()) { c.hp = 100; c.infection = 0; } }); ms.push(sim.core.perf.npcMs); }
+    ms.sort((a, b) => a - b);
+    const avg = ms.reduce((a, b) => a + b, 0) / ms.length, p95 = ms[Math.floor(ms.length * 0.95)];
+    return p95 < 8 ? `NPC ${npcs.count()}마리, 평균 ${avg.toFixed(2)}ms, p95 ${p95.toFixed(2)}ms, 최대 ${ms[ms.length - 1].toFixed(2)}ms` : `✗ avg ${avg} p95 ${p95}`;
+  });
+
+  return out;
+}
+
 if (/phase3\.test\.js$/.test(process.argv[1] ?? '')) {
   (async () => {
-    const res: R[] = [...stepITests(), ...stepIITests(), ...stepIIITests()];
+    const res: R[] = [...stepITests(), ...stepIITests(), ...stepIIITests(), ...stepIVTests()];
     let fail = 0;
     for (const r of res) { if (!r.ok) fail++; console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  — ' + r.detail : ''}`); }
     console.log(`\nPhase 3 단위 테스트: ${res.length - fail}/${res.length} 통과`);

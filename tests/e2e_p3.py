@@ -1,7 +1,8 @@
 # Phase 3 실제 브라우저 점검 (Chromium) — 재난 경보·진행 표시·날씨 연출·재난 지도
 # 실행: node build.mjs && python tests/e2e_p3.py [--two]
 # 서버를 임시 포트·임시 DB·SK_TEST_HOOKS=1 로 직접 띄우고 끝나면 그 PID만 종료한다. 스크린샷: var/shots/qa3_*.png
-# 재난은 개발 훅(debug 'disaster', forced=true)으로 발생시키며 결과에 [hook] 으로 표시한다. 랜덤 디렉터는 SK_DIRECTOR=0 으로 끈다.
+# 재난·NPC 는 개발 훅(debug 'disaster'·'spawnNpc', forced=true)으로 만들며 결과에 [hook] 으로 표시한다. 랜덤 디렉터·자연 발생 좀비는 끈다(SK_DIRECTOR=0, SK_AMBIENT=0).
+# 공격·상호작용은 실제 마우스 클릭과 E 키로 한다.
 import asyncio, os, sys, subprocess, tempfile, time, urllib.request, random, json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from playwright.async_api import async_playwright
@@ -14,7 +15,6 @@ P2.URL = URL = f'http://127.0.0.1:{PORT}/'
 OUT = P2.OUT
 results = P2.results
 check, note, until, setup, spawn_flow = P2.check, P2.note, P2.until, P2.setup, P2.spawn_flow
-NPC = os.environ.get('E2E_NPC') == '1'
 
 async def shot(pg, name):
     await pg.screenshot(path=os.path.join(OUT, f'qa3_{name}.png'))
@@ -28,7 +28,7 @@ async def practice(browser, name, region, prof):
 
 async def main():
     db = os.path.join(tempfile.gettempdir(), f'sk-e2ep3-{PORT}.db')
-    env = dict(os.environ, PORT=str(PORT), DB_FILE=db, MIN_PLAYERS='1', COUNTDOWN_SEC='1', SK_TEST_HOOKS='1', SK_DIRECTOR='0')
+    env = dict(os.environ, PORT=str(PORT), DB_FILE=db, MIN_PLAYERS='1', COUNTDOWN_SEC='1', SK_TEST_HOOKS='1', SK_DIRECTOR='0', SK_AMBIENT='0')
     log = open(os.path.join(tempfile.gettempdir(), f'e2ep3-srv-{PORT}.log'), 'w')
     srv = subprocess.Popen(['node', '--no-warnings', os.path.join(ROOT, 'dist', 'server.js')], cwd=ROOT, env=env, stdout=log, stderr=log)
     try:
@@ -93,6 +93,49 @@ async def main():
             check('전국 효과 표시(통신망 마비)', '통신망' in (tags or ''), (tags or '')[:80].replace('\n', ' / '))
             await A.evaluate("__qaDbg('endDisaster', {})")
             await A.wait_for_timeout(1500)
+            # 6. NPC: 좀비 접근 → 실제 마우스 클릭으로 처치 → 전리품 1개 [hook: 생성]
+            await A.evaluate("__qaDbg('endDisaster', {})")  # 앞 단계 홍수로 주변이 잠겨 있으면 NPC 를 둘 곳이 없다
+            await A.wait_for_timeout(1500)
+            await A.evaluate("__qaDbg('clearNpcs', {})")
+            sp = await A.evaluate("__qaDbg('spawnNpc', {id: 'zombie', n: 1, dist: 5})")
+            seen = await until(A, "__SK.npcs.some(n => n.s === 'zombie' && !n.dead)", 6)
+            check('[hook] 좀비 생성 → 화면에 표시(스냅샷 k:n)', bool(sp and sp.get('ok')) and bool(seen), sp)
+            hp0 = await A.evaluate("__SK.state.stats && __SK.state.stats.hp")
+            await A.wait_for_timeout(2500)
+            await shot(A, '06_zombie')
+            clicks = 0
+            for _ in range(60):
+                z = await A.evaluate("(() => { const z = __SK.npcs.find(n => n.s === 'zombie' && !n.dead); return z ? __SK.screenOf(z.x, z.y - 0.3) : null; })()")
+                if not z: break
+                await A.mouse.click(z['x'], z['y'] - 14); clicks += 1
+                await A.wait_for_timeout(350)
+            dead = await until(A, "__SK.npcs.some(n => n.s === 'zombie' && n.dead) || !__SK.npcs.some(n => n.s === 'zombie' && !n.dead)", 3)
+            hp1 = await A.evaluate("__SK.state.stats && __SK.state.stats.hp")
+            info = await A.evaluate("__qaDbg('npcInfo', {r: 30})")
+            check('마우스 클릭 공격으로 좀비 처치', bool(dead) and info and info['stats']['killed'] >= 1, f"클릭 {clicks}회, 체력 {hp0}→{hp1}, 처치 {info and info['stats']['killed']}")
+            drops = await until(A, "__SK.objs.filter(o => o.k === 'd').length", 4)
+            check('처치 시 전리품(소지품) 1회 생성', (info['stats']['drops'] <= 1) and (drops or 0) <= 1, f"서버 드롭 {info['stats']['drops']} / 화면 {drops} (확률 드롭이라 0도 정상)")
+            await shot(A, '07_zombie_dead')
+
+            # 7. 우호 NPC: 의료진 E → 치료 [hook: 생성·체력 감소]
+            await A.evaluate("__qaDbg('spawnNpc', {id: 'medic', n: 1, dist: 1.3})")
+            await A.evaluate("__qaDbg('damage', {amount: 30})")
+            tgt = await until(A, "__SK.target && __SK.target.kind === 'n' && __SK.target.label", 5)
+            hpA = await A.evaluate("__SK.state.stats.hp")
+            await A.keyboard.press('KeyE')
+            healed = await until(A, f"__SK.state.stats.hp > {hpA} + 10 && __SK.state.stats.hp", 4)
+            check('의료진 E 상호작용 → 치료', bool(tgt) and bool(healed), f"대상 '{tgt}', 체력 {hpA}→{healed}")
+
+            # 8. NPC 종류별 외형 [hook]
+            await A.evaluate("__qaDbg('clearNpcs', {})")
+            for t, dd in (('zombie', 6), ('runner', 7), ('brute', 8), ('raider', 9), ('armed', 10), ('civilian', 5), ('rescuer', 4)):
+                await A.evaluate(f"__qaDbg('spawnNpc', {{id: '{t}', n: 1, dist: {dd}}})")
+            await A.wait_for_timeout(1500)
+            kinds = await A.evaluate("[...new Set(__SK.npcs.map(n => n.s))].sort().join(',')")
+            await shot(A, '08_npc_types')
+            check('NPC 종류별 표시', len((kinds or '').split(',')) >= 6, kinds)
+            await A.evaluate("__qaDbg('clearNpcs', {})")
+
             check('브라우저 오류 없음', not errs, errs[:3])
             await ctx.close()
             await browser.close()

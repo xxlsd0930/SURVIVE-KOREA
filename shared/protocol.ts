@@ -98,7 +98,7 @@ export interface BoxView { box: BoxRef; name: string; items: ItemStack[]; weight
  * - 't' 연습용 표적: h(체력 %)
  */
 export interface EntSnap {
-  i: number; k: 'p' | 'v' | 'c' | 'd' | 't';
+  i: number; k: 'p' | 'v' | 'c' | 'd' | 't' | 'n'; // n: Phase 3 NPC (s = NPC 종류 id, h = 체력 %, m = 0 정지/1 걷기/2 뛰기·공격, st = 1 쓰러짐)
   x: number; y: number;
   a?: number; m?: 0 | 1 | 2; n?: string;
   pr?: ProfessionId; eq?: string; v?: number; st?: 0 | 1;
@@ -154,7 +154,9 @@ export type Action =
   | { k: 'repairVehicle'; vehicle: number } // 차량 부품/수리도구
   | { k: 'horn' }
   // 전투 (Phase 2: 연습용 표적만. 플레이어 공격은 Phase 4)
-  | { k: 'attack'; aim: number };
+  | { k: 'attack'; aim: number }
+  // Phase 3: 우호 NPC 상호작용 (의료진 치료·구조대원 구호품·상인·시민)
+  | { k: 'talk'; npc: number };
 
 export type C2S =
   | { t: 'hello'; name: string; guestId?: string; guestKey?: string }

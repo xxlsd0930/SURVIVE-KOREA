@@ -25,6 +25,8 @@ export const data = {
   recipes: [] as RecipeDef[],
   professions: [] as ProfDef[],
   profFromServer: false,
+  /** Phase 3 NPC 이름 (data/npcs.json) */
+  npcNames: { zombie: '감염자', runner: '질주 감염자', brute: '변이 감염자', raider: '약탈자', armed: '무장 집단원', rioter: '폭도', monster: '정체불명의 괴생명체', civilian: '시민', survivor: '생존자', merchant: '상인', medic: '의료진', rescuer: '구조대원' } as Record<string, string>,
   loaded: false,
 };
 
@@ -72,6 +74,7 @@ export async function loadData() {
   const get = async (f: string) => { const r = await fetch(`/data/${f}`); if (!r.ok) throw new Error(f); return r.json(); };
   try { data.regions = (await get('regions.json')).regions; } catch { data.regions = []; }
   try { data.geo = await get('geo.json'); } catch { data.geo = null; }
+  try { for (const n of (await get('npcs.json')).npcs) data.npcNames[n.id] = n.name; } catch { /* 기본 이름표 사용 */ }
   try {
     const it = await get('items.json');
     for (const i of it.items) { data.itemNames[i.id] = i.name; data.items[i.id] = i; }

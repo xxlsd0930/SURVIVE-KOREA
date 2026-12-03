@@ -14,7 +14,7 @@ import type { S2C, EntSnap } from '../../../shared/protocol';
 import { TW, TH, HW, HH, toIso, fromIso, screenToWorldDir, worldAngleToDir8, hash2 } from './iso';
 import {
   groundSprite, wallSprite, fenceSprite, barricadeSprite, cliffSprite, treeSprite, rockSprite, bushSprite, signSprite, charAtlas,
-  CHAR_W, CHAR_H, WALL_H, WALL_LOW, BUILDING_STYLE, GROUND, paletteFor, furnitureSprite, wreckSprite, dropSprite, targetSprite, FURN_H,
+  CHAR_W, CHAR_H, WALL_H, WALL_LOW, BUILDING_STYLE, GROUND, paletteFor, furnitureSprite, wreckSprite, dropSprite, targetSprite, FURN_H, NPC_PAL,
 } from './art';
 import { drawVehicle, VEH, vehName, wreckCarSprite } from './vehicles';
 import { net } from '../net';
@@ -31,6 +31,9 @@ interface ChunkData { t: Uint8Array; v: number }
 interface Building { x: number; y: number; w: number; h: number; type: string; door: [number, number]; idx: number }
 interface Sample { t: number; x: number; y: number; a: number; m: number }
 interface Other { id: number; n: string; buf: Sample[]; x: number; y: number; a: number; m: number; animT: number; lastSeen: number; pr?: string; eq?: string; v?: number; st?: number; swingT: number }
+/** Phase 3 NPC (서버 스냅샷 k:'n') */
+interface NpcObj { id: number; s: string; buf: Sample[]; x: number; y: number; a: number; m: number; animT: number; lastSeen: number; h: number; dead: boolean; hitT: number; atkT: number }
+export const HOSTILE_NPC = new Set(['zombie', 'runner', 'brute', 'raider', 'armed', 'rioter', 'monster']);
 interface Veh { id: number; s: string; buf: Sample[]; x: number; y: number; a: number; sp: number; h: number; f: number; dr?: number; oc: number[]; lastSeen: number }
 interface WorldObj { id: number; k: 'c' | 'd' | 't'; x: number; y: number; s?: string; n?: string; f: number; h: number; lastSeen: number; hitT: number }
 interface PendingInput { seq: number; mx: number; my: number; run: boolean }
@@ -43,10 +46,10 @@ interface Wreck { x: number; y: number; w: number; h: number; dir: number; cx: n
 const enum SK { WALL, FURN, SPR, DECOR_TREE, DECOR_SMALL, SIGN, WATER, WRECK_TILE }
 interface SItem { kind: SK; x: number; y: number; sx: number; sy: number; key: number; spr: HTMLCanvasElement | null; spr2: HTMLCanvasElement | null; dx: number; dy: number; bi: number; h: number; wl: boolean; wr: boolean; fade: number }
 /** 프레임마다 재사용하는 그리기 레코드 (클로저·객체 생성 없음) */
-const enum DK { SPR, WALL, FURN, SIGN, DROP, TARGET, VEH, CHAR, ME, WRECK }
+const enum DK { SPR, WALL, FURN, SIGN, DROP, TARGET, VEH, CHAR, ME, WRECK, NPC }
 interface DRec { k: number; kind: DK; it: SItem | null; ref: any; alpha: number; sx: number; sy: number; spr: CanvasImageSource | null }
 interface Fx { x: number; y: number; text?: string; color: string; t0: number; dur: number; kind: string; item?: string }
-export interface Target { kind: 'c' | 'd' | 'v'; id: number; label: string; x: number; y: number }
+export interface Target { kind: 'c' | 'd' | 'v' | 'n'; id: number; label: string; x: number; y: number }
 
 const DT = 1 / TICK_HZ;
 const SIGN_LABEL: Record<string, [string, string]> = {
@@ -96,6 +99,8 @@ export class Engine {
   swingT = -10;
 
   others = new Map<number, Other>();
+  /** Phase 3 NPC (스냅샷 시야 반경 안) */
+  npcs = new Map<number, NpcObj>();
   vehicles = new Map<number, Veh>();
   objs = new Map<string, WorldObj>(); // 'c:12', 'd:3', 't:5'
   discovered = new Map<number, { x: number; y: number; s: string }>(); // 발견한 차량 (미니맵)
@@ -275,6 +280,13 @@ export class Engine {
         o.n = e.n || o.n; o.lastSeen = now; o.pr = e.pr; o.eq = e.eq; o.v = e.v; o.st = e.st;
         o.buf.push({ t: now, x: e.x, y: e.y, a: e.a || 0, m: e.m || 0 });
         if (o.buf.length > 30) o.buf.splice(0, o.buf.length - 30);
+      } else if (e.k === 'n') {
+        let o = this.npcs.get(e.i);
+        if (!o) { o = { id: e.i, s: e.s || 'zombie', buf: [], x: e.x, y: e.y, a: e.a || 0, m: 0, animT: 0, lastSeen: now, h: 100, dead: false, hitT: -10, atkT: -10 }; this.npcs.set(e.i, o); }
+        if (e.h != null && e.h < o.h) o.hitT = now / 1000;
+        o.s = e.s || o.s; o.h = e.h ?? o.h; o.dead = e.st === 1; o.lastSeen = now;
+        o.buf.push({ t: now, x: e.x, y: e.y, a: e.a || 0, m: e.m || 0 });
+        if (o.buf.length > 30) o.buf.splice(0, o.buf.length - 30);
       } else if (e.k === 'v') {
         seenV.add(e.i);
         let v = this.vehicles.get(e.i);
@@ -294,6 +306,7 @@ export class Engine {
     }
     for (const [id, o] of this.others) if (!seenP.has(id) && now - o.lastSeen > 1500) this.others.delete(id);
     for (const [id, v] of this.vehicles) if (!seenV.has(id) && now - v.lastSeen > 1500) this.vehicles.delete(id);
+    for (const [id, o] of this.npcs) if (now - o.lastSeen > 1500) this.npcs.delete(id);
     for (const [k, o] of this.objs) if (!seenO.has(k) && now - o.lastSeen > 1500) this.objs.delete(k);
     // HUD
     const st = getState();
@@ -312,14 +325,16 @@ export class Engine {
 
   private onFx(m: Extract<S2C, { t: 'fx' }>) {
     const now = performance.now() / 1000;
-    const COL: Record<string, string> = { loot: '#e8e0a0', eat: '#a8e08a', drink: '#8ac8f0', heal: '#8af0a8', special: '#ffd860', levelup: '#ffd860', craft: '#e0c890', repair: '#a8c8e8', refuel: '#e8a860', hit: '#ff7a5a', crash: '#ff5a4a', horn: '#ffe070', death: '#ff5a4a', lightning: '#e8f0ff' };
+    const COL: Record<string, string> = { loot: '#e8e0a0', eat: '#a8e08a', drink: '#8ac8f0', heal: '#8af0a8', special: '#ffd860', levelup: '#ffd860', craft: '#e0c890', repair: '#a8c8e8', refuel: '#e8a860', hit: '#ff7a5a', crash: '#ff5a4a', horn: '#ffe070', death: '#ff5a4a', lightning: '#e8f0ff', npcHit: '#ffd0a0', npcDie: '#c8c8c8' };
     let text = m.text;
     if (!text) {
       if (m.kind === 'loot' && m.item) text = `+ ${data.itemNames[m.item] || m.item}${m.amount && m.amount > 1 ? ` ×${m.amount}` : ''}`;
-      else if (m.kind === 'hit' && m.amount) text = `-${Math.round(m.amount)}`;
+      else if ((m.kind === 'hit' || m.kind === 'npcHit') && m.amount) text = `-${Math.round(m.amount)}`;
       else if (m.kind === 'heal' && m.amount) text = `+${Math.round(m.amount)}`;
       else if (m.kind === 'levelup') text = '레벨 업!';
     }
+    if ((m.kind === 'bite' || m.kind === 'swing' || m.kind === 'shot') && m.id != null) { const n = this.npcs.get(m.id); if (n) n.atkT = now; }
+    if (m.kind === 'shot' && m.amount != null) this.fx.push({ x: m.x, y: m.y, color: '#ffe8a0', t0: now, dur: 0.12, kind: 'tracer', item: String(m.amount) });
     if (m.kind === 'lightning') {
       const me = this.renderPos();
       const d = Math.hypot(m.x - me.x, m.y - me.y);
@@ -442,6 +457,14 @@ export class Engine {
       const label = state === 2 ? `${name} · 비었음` : state === 1 ? `${name} · 조사함` : name;
       cands.push({ t: { kind: o.k as 'c' | 'd', id: o.id, label, x: o.x, y: o.y }, score: state * 10 + d });
     }
+    // Phase 3 우호 NPC (의료진·구조대원·상인·시민·생존자): 서버 talk 검증과 같은 거리·벽 조건
+    for (const o of this.npcs.values()) {
+      if (o.dead || HOSTILE_NPC.has(o.s)) continue;
+      const d = Math.hypot(o.x - p.x, o.y - p.y);
+      if (d > REACH_BOX || !lineClear(get, p.x, p.y, o.x, o.y)) continue;
+      const what = o.s === 'medic' ? '치료 받기' : o.s === 'rescuer' ? '구호품 받기' : '말 걸기';
+      cands.push({ t: { kind: 'n', id: o.id, label: `${data.npcNames[o.s] || o.s} · ${what}`, x: o.x, y: o.y }, score: -1 + d });
+    }
     cands.sort((a, b) => a.score - b.score);
     this.candidates = cands.map(c => c.t);
     if (this.candidates.length) {
@@ -482,6 +505,7 @@ export class Engine {
     const t = this.target;
     if (!t) { toast(this.targetWhy || '주변에 조사할 것이 없습니다'); return; }
     if (t.kind === 'v') { setState({ vehMenu: st.vehMenu === t.id ? null : t.id }); return; }
+    if (t.kind === 'n') { act({ k: 'talk', npc: t.id }); return; }
     sfx.play('open', 0.6);
     act({ k: 'search', box: { t: t.kind, id: t.id } });
   }
@@ -710,6 +734,7 @@ export class Engine {
     };
     for (const o of this.others.values()) { interp(o.buf, 100, o); o.animT += dt * (o.m === 2 ? 11 : o.m === 1 ? 7 : 0); }
     for (const v of this.vehicles.values()) interp(v.buf, v.id === this.myVeh ? 60 : 100, v);
+    for (const o of this.npcs.values()) { interp(o.buf, 100, o); o.animT += dt * (o.m === 2 ? 11 : o.m === 1 ? 7 : 0); }
   }
 
   /** 청크 정적 오브젝트 목록 (벽·가구·암벽·울타리·바리케이드·나무·장식·간판·물결) — 청크 도착/변경 시 1회 */
@@ -899,6 +924,11 @@ export class Engine {
       if (o.v != null && o.st !== 1) continue; // 차량 탑승 중이면 차량이 대신 그려진다
       this.rec(o.x + o.y + 0.001, DK.CHAR, null, o, 1, 0, 0, null);
     }
+    for (const o of this.npcs.values()) {
+      const s = toIso(o.x, o.y);
+      if (s.sx < vx0 - 40 || s.sx > vx1 + 40 || s.sy < vy0 - 60 || s.sy > vy1 + 40) continue;
+      this.rec(o.x + o.y + 0.0015, DK.NPC, null, o, 1, s.sx, s.sy, null);
+    }
     if (this.spawned && this.myVeh == null) this.rec(meKey + 0.002, DK.ME, null, null, 1, 0, 0, null);
     const n = this.recN;
     // 재사용 배열: 이번 프레임에 안 쓴 뒤쪽 항목은 맨 뒤로 정렬되게 하고, 너무 크면 줄인다
@@ -984,6 +1014,17 @@ export class Engine {
           this.drawChar(ctx, t, o.x, o.y, o.a, o.m, o.animT, paletteFor(o.id, o.pr, o.eq, false), o.eq, o.swingT, o.st === 1, set.shadows);
           break;
         }
+        case DK.NPC: {
+          const o = r.ref as NpcObj;
+          const pal = NPC_PAL[o.s] || NPC_PAL.zombie;
+          const big = o.s === 'monster' ? 1.6 : o.s === 'brute' ? 1.25 : 1;
+          const hitShake = t - o.hitT < 0.2 ? Math.sin(t * 60) * 1.2 : 0;
+          if (big !== 1 || hitShake) { ctx.save(); ctx.translate(r.sx + hitShake, r.sy); ctx.scale(big, big); ctx.translate(-r.sx, -r.sy); }
+          this.drawChar(ctx, t, o.x, o.y, o.a, o.dead ? 0 : o.m, o.animT, pal, o.s === 'armed' ? 'rifle||helmet|' : o.s === 'raider' ? 'pipe|||' : o.s === 'rioter' ? 'bat|||' : '', o.atkT, o.dead, set.shadows);
+          if (big !== 1 || hitShake) ctx.restore();
+          if (!o.dead && o.h < 100 && HOSTILE_NPC.has(o.s)) { ctx.fillStyle = '#300'; ctx.fillRect(r.sx - 8, r.sy - CHAR_H * big - 4, 16, 2); ctx.fillStyle = o.s === 'monster' ? '#b060ff' : '#e04a3a'; ctx.fillRect(r.sx - 8, r.sy - CHAR_H * big - 4, 16 * Math.max(0, o.h) / 100, 2); }
+          break;
+        }
         case DK.ME:
           this.drawChar(ctx, t, me.x, me.y, this.myAngle, this.alive ? this.myMove : 0, this.myAnimT, myPal, myEq(), this.swingT, !this.alive, set.shadows);
           break;
@@ -997,6 +1038,8 @@ export class Engine {
       const s = toIso(f.x, f.y);
       const p = (t - f.t0) / f.dur;
       if (f.kind === 'crash') { ctx.strokeStyle = `rgba(255,200,120,${1 - p})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s.sx, s.sy - 6, 6 + p * 18, 0, Math.PI * 2); ctx.stroke(); }
+      if (f.kind === 'tracer') { const ang = Number(f.item) || 0; const e2 = toIso(f.x + Math.cos(ang) * 10, f.y + Math.sin(ang) * 10); ctx.strokeStyle = `rgba(255,232,160,${0.8 * (1 - p)})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(s.sx, s.sy - 14); ctx.lineTo(e2.sx, e2.sy - 14); ctx.stroke(); continue; }
+      if (f.kind === 'npcHit') { ctx.fillStyle = `rgba(150,40,30,${1 - p})`; for (let i = 0; i < 5; i++) { const a = i * 1.3 + f.t0; ctx.fillRect(s.sx + Math.cos(a) * p * 10, s.sy - 16 + Math.sin(a) * p * 6, 1.5, 1.5); } }
       if (f.kind === 'hit') { ctx.fillStyle = `rgba(255,90,60,${1 - p})`; for (let i = 0; i < 5; i++) { const a = i * 1.3 + f.t0; ctx.fillRect(s.sx + Math.cos(a) * p * 10, s.sy - 16 + Math.sin(a) * p * 6, 1.5, 1.5); } }
       if (f.kind === 'special' || f.kind === 'levelup') { ctx.fillStyle = `rgba(255,216,96,${0.5 * (1 - p)})`; for (let i = 0; i < 8; i++) { const a = i * 0.785 + t * 2; ctx.fillRect(s.sx + Math.cos(a) * (6 + p * 12), s.sy - 18 + Math.sin(a) * (3 + p * 6) - p * 8, 1.5, 1.5); } }
       if (!f.text) continue;
@@ -1036,6 +1079,13 @@ export class Engine {
       for (const o of this.others.values()) {
         if (o.v != null && o.st !== 1) { const v = this.vehicles.get(o.v); if (v) label(v.x, v.y, o.n, '#d8f0c8', 4 + 10 * (v.oc.indexOf(o.id) + 1)); continue; }
         label(o.x, o.y, o.st === 1 ? `${o.n} (사망)` : o.n, o.st === 1 ? '#c88' : '#d8f0c8');
+      }
+      // NPC 이름표: 우호 NPC는 항상, 적대 NPC는 가까울 때만 (화면이 이름으로 뒤덮이지 않게)
+      for (const o of this.npcs.values()) {
+        if (o.dead) continue;
+        const hostile = HOSTILE_NPC.has(o.s);
+        if (hostile && Math.hypot(o.x - me.x, o.y - me.y) > 9) continue;
+        label(o.x, o.y, data.npcNames[o.s] || o.s, hostile ? '#ff9a8a' : '#a8e0ff', o.s === 'monster' ? 14 : o.s === 'brute' ? 5 : 0);
       }
       if (this.spawned) label(me.x, me.y, getState().profile?.name || '나', '#9cc8ff', this.myVeh != null ? 4 : 0);
     }

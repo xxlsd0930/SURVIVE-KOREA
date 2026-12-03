@@ -57,6 +57,7 @@ export function parseAction(a: any): Action | null {
     case 'repairVehicle': return isId(a.vehicle) ? { k: 'repairVehicle', vehicle: a.vehicle } : null;
     case 'horn': return { k: 'horn' };
     case 'attack': return isNum(a.aim, -10, 10) ? { k: 'attack', aim: a.aim } : null;
+    case 'talk': return isId(a.npc) ? { k: 'talk', npc: a.npc } : null;
     default: return null;
   }
 }
