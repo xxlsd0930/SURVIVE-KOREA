@@ -136,5 +136,9 @@
   "buffs": {
     "maxActive": 3,
     "maxDurationMul": 1.5
+  },
+  "noise": {
+    "_note": "Phase 3 게임 내 소음 반경(타일). NPC 청각 판정 전용 — 스피커 볼륨과 무관",
+    "run": 7, "melee": 6, "gun": 38, "horn": 46, "crash": 30, "vehicleBase": 8, "vehiclePerSpeed": 1.4
   }
 }

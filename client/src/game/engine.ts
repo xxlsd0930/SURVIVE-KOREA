@@ -205,6 +205,9 @@ export class Engine {
   // ---------------- 네트워크 ----------------
   private onChunk(m: Extract<S2C, { t: 'chunk' }>) {
     this.pending.delete(m.k);
+    // Phase 3: 버전이 더 오래된 청크는 무시 (재난 지형 변경을 옛 상태가 덮어쓰지 않게)
+    const prev = this.chunks.get(m.k);
+    if (prev && prev.v > m.v) return;
     this.chunks.set(m.k, { t: b64ToBytes(m.d), v: m.v });
     if (this.lastKey === m.k) this.lastKey = -1;
     const cx = m.k % CHUNKS_X, cy = Math.floor(m.k / CHUNKS_X);

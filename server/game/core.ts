@@ -5,6 +5,8 @@ import type { VehicleState, VehicleControl } from '../../shared/vehicle';
 import type { VehicleDef } from '../data';
 import type { ProfessionDef } from './config';
 import { BAL } from './config';
+import { ActiveArea, NoiseSystem } from './ActiveArea';
+import { DAY_LENGTH_SEC } from '../../shared/constants';
 
 /** GameSim 이 쓰는 World 의 부분 (테스트용 가짜 월드도 이 모양이면 된다) */
 export type SimWorld = Pick<World, 'get' | 'gen' | 'regionIdAt' | 'placeName' | 'spawnPoint'>;
@@ -83,12 +85,23 @@ export class SimCore {
   dropSeq = 0;
   containersOpened = 0;
   containerGrid = new Map<number, number[]>(); // 32x32 셀 → 컨테이너 인덱스
+  // ---- Phase 3 ----
+  /** 활성 청크 (플레이어 주변만 상세 연산) */
+  active = new ActiveArea();
+  /** 게임 내 소음 이벤트 (NPC 청각) */
+  noise = new NoiseSystem();
+  /** 서버 성능 실측 (F3·/api/health) — 마지막 측정 구간 값 */
+  perf = { activeMs: 0, npcMs: 0, npcThinks: 0, pathReq: 0, pathMs: 0, disasterMs: 0, mutatedTiles: 0 };
 
   constructor(world: SimWorld, seed: number, practice: boolean, now: () => number) {
     this.world = world; this.seed = seed; this.practice = practice; this.now = now;
   }
 
   get = (x: number, y: number) => this.world.get(x, y);
+  /** 하루 중 위치 0~1 (0.5 = 정오). Room 스냅샷의 day 와 같은 식 */
+  dayFrac() { return ((this.now() + DAY_LENGTH_SEC * 0.3) % DAY_LENGTH_SEC) / DAY_LENGTH_SEC; }
+  /** 밤 여부 (NPC 야간 속도·시야) */
+  isNight() { const d = this.dayFrac(); return d < 0.22 || d > 0.8; }
   uid() { return this.uidSeq++; }
 
   emit(to: SimEvent['to'], msg: S2C) { this.events.push({ to, msg }); }

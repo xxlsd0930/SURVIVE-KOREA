@@ -101,8 +101,23 @@ export class GameSim {
     moveXp(this.core, c, moved, c.running);
   }
 
+  private tickN = 0;
   tick(dt: number) {
     const core = this.core;
+    const now = core.now();
+    // Phase 3: 활성 청크 갱신 (0.5초마다) — 접속 중·생존 플레이어와 달리는 차량의 진행 방향
+    if (this.tickN++ % 10 === 0) {
+      const t0 = performance.now();
+      const src: { x: number; y: number; vx?: number; vy?: number }[] = [];
+      for (const c of core.chars.values()) {
+        if (!c.alive || !c.connected) continue;
+        const v = c.vehicle !== null ? core.vehicles.get(c.vehicle) : undefined;
+        src.push(v ? { x: c.x, y: c.y, vx: Math.cos(v.st.a) * v.st.v, vy: Math.sin(v.st.a) * v.st.v } : { x: c.x, y: c.y });
+      }
+      core.active.recompute(src);
+      core.noise.prune(now);
+      core.perf.activeMs = performance.now() - t0;
+    }
     tickVehicles(core, dt);
     for (const c of core.chars.values()) {
       if (!c.alive) continue;
@@ -111,6 +126,8 @@ export class GameSim {
       if (c.vehicle === null) updateIndoor(core, c);
       tickSurvival(core, c, dt);
       if (!c.alive) continue;
+      // Phase 3 소음: 달리기 (걷기는 소음 없음)
+      if (c.running && c.connected) core.noise.emit(now, c.x, c.y, BAL.noise.run, 'run', 0.6, `run:${c.pid}`);
       // 끊긴 채 차량에 남은 경우: 정차하면 하차
       if (!c.connected && c.vehicle !== null) exitVehicle(core, c);
       // 작업 진행
@@ -123,7 +140,6 @@ export class GameSim {
     }
     tickTargets(core);
     // 만료된 빈 드롭 정리
-    const now = core.now();
     for (const [id, d] of core.drops) if (!d.items.length || now > d.expireAt) core.drops.delete(id);
   }
 
@@ -344,6 +360,17 @@ export class GameSim {
   drainEvents(): SimEvent[] { const e = this.core.events; this.core.events = []; return e as SimEvent[]; }
 
   stats() { return { vehicles: this.core.vehicles.size, containersOpened: this.core.containersOpened, drops: this.core.drops.size, chars: this.core.chars.size }; }
+
+  /** Phase 3 실측 (F3·/api/health): 활성 청크, 소음, 시스템별 처리 시간 */
+  phase3Stats() {
+    const core = this.core;
+    const p = core.perf;
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    return {
+      hotChunks: core.active.hotChunks, warmChunks: core.active.warmChunks, noises: core.noise.list.length, noisesEmitted: core.noise.emitted,
+      activeMs: r2(p.activeMs), npcMs: r2(p.npcMs), npcThinks: p.npcThinks, pathReq: p.pathReq, pathMs: r2(p.pathMs), disasterMs: r2(p.disasterMs), mutatedTiles: p.mutatedTiles,
+    };
+  }
 }
 
 const cp = <T>(s: T | null): T | null => (s ? { ...(s as any) } : null);

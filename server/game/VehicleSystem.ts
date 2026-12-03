@@ -82,6 +82,8 @@ export function tickVehicles(core: SimCore, dt: number) {
       if (d) driveXp(core, d, res.moved);
     }
     if (res.hit && res.impact > V.crashMinSpeed) crash(core, v, res.impact, d);
+    // Phase 3 소음: 엔진 소리 (속도 비례) — 운전자가 있거나 굴러가는 차
+    if (Math.abs(v.st.v) > 0.5) core.noise.emit(core.now(), v.st.x, v.st.y, BAL.noise.vehicleBase + Math.abs(v.st.v) * BAL.noise.vehiclePerSpeed, 'vehicle', 0.8, `veh:${v.id}`);
     // 탑승자 위치 동기화
     for (const pid of v.seats) if (pid !== null) { const c = core.chars.get(pid); if (c) { c.x = v.st.x; c.y = v.st.y; c.a = v.st.a; } }
   }
@@ -93,6 +95,7 @@ function crash(core: SimCore, v: VehicleEnt, impact: number, d: Character | null
   v.hp = Math.max(0, v.hp - dmg);
   v.ver++;
   core.fx(v.st.x, v.st.y, 'crash', { id: v.id, amount: Math.round(dmg) });
+  core.noise.emit(core.now(), v.st.x, v.st.y, BAL.noise.crash, 'crash', 3);
   if (v.hp <= 0) core.fx(v.st.x, v.st.y, 'crash', { id: v.id, text: '차량 파손' });
   if (impact > V.crashOccupantMinSpeed) {
     const od = (impact - V.crashOccupantMinSpeed) * V.crashOccupantDmgPerSpeed * reduce;
@@ -299,7 +302,8 @@ export function horn(core: SimCore, c: Character): { ok: boolean; msg?: string }
   if (now - v.hornAt < V.hornCooldown) return { ok: true };
   v.hornAt = now;
   core.fx(v.st.x, v.st.y, 'horn', { id: v.id });
-  // Phase 3: 소음 이벤트 → 주변 좀비 유입 (NPCManager 가 구독)
+  // Phase 3: 경적 소음 → 주변 좀비가 몰려온다 (NPC 청각 판정)
+  core.noise.emit(now, v.st.x, v.st.y, BAL.noise.horn, 'horn', 3, `horn:${v.id}`);
   return { ok: true };
 }
 

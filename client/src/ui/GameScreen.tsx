@@ -511,7 +511,8 @@ function DebugOverlay() {
       네트워크 수신 {kb(ns.boRate)} KB/s · 송신 {kb(ns.biRate)} KB/s (누적 {kb(ns.bo)} / {kb(ns.bi)} KB)<br />
       청크 {d?.chunks} · 지면 캐시 {d?.canvases}장 ({f1(d?.canvasMB)}MB) · 정적 캐시 {d?.staticChunks}청크/{d?.staticItems}개<br />
       렌더 오브젝트 {d?.renderObjs} · 잔해 {d?.wrecks} · 차량 {d?.vehicles} · 엔티티 {d?.objs} · 주변 플레이어 {d?.others}<br />
-      예측 오차 {d?.err.toFixed(3)} 타일 · 미확인 입력 {d?.pending} · 속도배율 {d?.sm?.toFixed(2)} · 달리기 {d?.cr ? 'O' : 'X'}
+      예측 오차 {d?.err.toFixed(3)} 타일 · 미확인 입력 {d?.pending} · 속도배율 {d?.sm?.toFixed(2)} · 달리기 {d?.cr ? 'O' : 'X'}<br />
+      {ns.p3 ? <>서버 P3: 활성 청크 {ns.p3.hotChunks}+{ns.p3.warmChunks} · 소음 {ns.p3.noises} · 활성 갱신 {ns.p3.activeMs.toFixed(2)}ms</> : '서버 P3: -'}
     </div>
   );
 }

@@ -192,6 +192,8 @@ export function attack(core: SimCore, c: Character, aim: number): { ok: boolean;
   const dmgMul = (1 + lvBonus(c, 'combat') * E.combatDmgPerLv) * (c.prof.bonus.weaponDmgMul ?? 1) * (1 + (c.buffs.find(b => b.type === 'strength')?.v ?? 0));
   const pellets = (wd as any)?.pellets ?? 1;
   core.fx(c.x, c.y, 'swing', { id: c.pid, item: ws?.id ?? 'fist', amount: Math.round(aim * 100) / 100 });
+  // Phase 3 소음: 총성은 멀리, 근접 공격은 가까이
+  core.noise.emit(now, c.x, c.y, ranged ? BAL.noise.gun : BAL.noise.melee, ranged ? 'gun' : 'melee', ranged ? 3 : 1, `atk:${c.pid}`);
   let total = 0;
   let hitT: TargetEnt | null = null;
   for (let p = 0; p < pellets; p++) {

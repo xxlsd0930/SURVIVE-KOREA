@@ -78,7 +78,7 @@ export class MatchManager {
     let players = 0, maxTick = 0;
     for (const r of this.rooms.values()) { players += r.connectedCount(); maxTick = Math.max(maxTick, r.lastTickMs); }
     // 방별 틱 분포 (lastTickMs 는 마지막 1틱 값 — 부하 판정에는 tick 분포를 쓴다)
-    const tick = [...this.rooms.values()].filter(r => r.phase === 'playing').map(r => ({ room: r.id, players: r.connectedCount(), ...r.tickStats.summary() }));
+    const tick = [...this.rooms.values()].filter(r => r.phase === 'playing').map(r => ({ room: r.id, players: r.connectedCount(), ...r.tickStats.summary(), p3: r.sim?.phase3Stats() ?? null }));
     return { rooms: this.rooms.size, players, maxTickMs: Math.round(maxTick * 100) / 100, lastTickMs: Math.round(maxTick * 100) / 100, tick };
   }
 

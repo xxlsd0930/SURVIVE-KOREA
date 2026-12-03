@@ -24,6 +24,8 @@ export class Player {
   ack = 0;
   protectUntil = 0;
   sentChunks = new Map<number, number>(); // key → 보낸 버전
+  /** Phase 3: 청크별 마지막 전송 시각 — 클라이언트가 메모리 상한으로 버린 청크를 다시 요청하면 (2초 간격 제한) 재전송 */
+  private sentAt = new Map<number, number>();
   lastChatAt = 0;
   disconnectedAt = 0;
   droppedInputs = 0;
@@ -81,8 +83,9 @@ export class Player {
       const [cx, cy] = keyToChunk(k);
       if (Math.max(Math.abs(cx - pcx), Math.abs(cy - pcy)) > MAX_CHUNK_DIST) continue;
       const v = world.chunkVersion(k);
-      if (this.sentChunks.get(k) === v) continue;
-      this.sentChunks.set(k, v);
+      const now = Date.now();
+      if (this.sentChunks.get(k) === v && now - (this.sentAt.get(k) ?? 0) < 2000) continue;
+      this.sentChunks.set(k, v); this.sentAt.set(k, now);
       this.conn.send({ t: 'chunk', k, d: world.encodeChunk(k), v });
     }
   }
@@ -93,7 +96,8 @@ export class Player {
     for (const k of dirty) {
       if (!this.sentChunks.has(k)) continue;
       const v = world.chunkVersion(k);
-      this.sentChunks.set(k, v);
+      if (this.sentChunks.get(k) === v) continue; // 같은 틱 안의 중복 dirty
+      this.sentChunks.set(k, v); this.sentAt.set(k, Date.now());
       this.conn.send({ t: 'chunk', k, d: world.encodeChunk(k), v });
     }
   }

@@ -215,4 +215,6 @@ export type S2C =
   | { t: 'error'; msg: string; code?: string }
   | { t: 'sessionEnd'; reason: string }
   /** tk: 방 서버 틱 실측(최근 60초) — hz, 처리시간 avg/p95/p99/max(ms), snap=스냅샷 간격 평균(ms). bo/bi: 이 연결 누적 송신/수신 바이트 */
-  | { t: 'pong'; c: number; s: number; tk?: { hz: number; avg: number; p95: number; p99: number; max: number; snap: number }; bo?: number; bi?: number };
+  | { t: 'pong'; c: number; s: number; tk?: { hz: number; avg: number; p95: number; p99: number; max: number; snap: number }; bo?: number; bi?: number;
+      /** Phase 3 서버 실측 (활성 청크·NPC·재난 처리 시간 등, GameSim.phase3Stats) */
+      p3?: Record<string, number> };

@@ -52,7 +52,7 @@ export class NetworkManager {
     if (msg.t === 'ping') {
       // F3 모니터용 실측값: 서버 틱(방), 이 연결의 누적 송수신 바이트
       const tk = conn.room?.tickStats.summary();
-      return conn.send({ t: 'pong', c: msg.c, s: Date.now(), ...(tk ? { tk: { hz: tk.hz, avg: tk.tickMs.avg, p95: tk.tickMs.p95, p99: tk.tickMs.p99, max: tk.tickMs.max, snap: tk.snapGapMs.avg } } : {}), bo: conn.bytesOut, bi: conn.bytesIn });
+      return conn.send({ t: 'pong', c: msg.c, s: Date.now(), ...(tk ? { tk: { hz: tk.hz, avg: tk.tickMs.avg, p95: tk.tickMs.p95, p99: tk.tickMs.p99, max: tk.tickMs.max, snap: tk.snapGapMs.avg } } : {}), bo: conn.bytesOut, bi: conn.bytesIn, ...(conn.room?.sim && conn.room.phase === 'playing' ? { p3: conn.room.sim.phase3Stats() } : {}) });
     }
     if (msg.t === 'hello') return this.hello(conn, msg);
     if (!conn.profile) return conn.send({ t: 'error', msg: '먼저 hello 를 보내야 합니다.', code: 'no_hello' });
