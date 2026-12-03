@@ -4,15 +4,19 @@ import { loadSettings } from './store';
 type Kind = string;
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
+/** 재난 경보음 전용 출력 (효과음 음량과 별도) */
+let alertOut: GainNode | null = null;
 let engineOsc: OscillatorNode | null = null, engineGain: GainNode | null = null, engineOsc2: OscillatorNode | null = null;
 let vol = loadSettings().volume;
-setInterval(() => { vol = loadSettings().volume; if (master) master.gain.value = vol; }, 1000);
+let alertVol = loadSettings().alertVolume;
+setInterval(() => { const s = loadSettings(); vol = s.volume; alertVol = s.alertVolume; if (master) master.gain.value = vol; if (alertOut) alertOut.gain.value = alertVol; }, 1000);
 
 function ac(): AudioContext | null {
   if (ctx) return ctx;
   try {
     ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
     master = ctx.createGain(); master.gain.value = vol; master.connect(ctx.destination);
+    alertOut = ctx.createGain(); alertOut.gain.value = alertVol; alertOut.connect(ctx.destination);
   } catch { ctx = null; }
   return ctx;
 }
@@ -20,14 +24,14 @@ function ac(): AudioContext | null {
 window.addEventListener('pointerdown', () => { ac()?.resume(); }, { once: false });
 window.addEventListener('keydown', () => { ac()?.resume(); }, { once: false });
 
-function tone(freq: number, dur: number, type: OscillatorType = 'sine', gain = 0.2, slide = 0, delay = 0) {
+function tone(freq: number, dur: number, type: OscillatorType = 'sine', gain = 0.2, slide = 0, delay = 0, out?: GainNode | null) {
   const c = ac(); if (!c || !master) return;
   const t0 = c.currentTime + delay;
   const o = c.createOscillator(), g = c.createGain();
   o.type = type; o.frequency.setValueAtTime(freq, t0);
   if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t0 + dur);
   g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(gain, t0 + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + dur + 0.02);
+  o.connect(g); g.connect(out || master); o.start(t0); o.stop(t0 + dur + 0.02);
 }
 function noise(dur: number, gain = 0.2, hp = 800, delay = 0, lp = 8000) {
   const c = ac(); if (!c || !master) return;
@@ -45,7 +49,8 @@ function noise(dur: number, gain = 0.2, hp = 800, delay = 0, lp = 8000) {
 
 export const sfx = {
   play(kind: Kind, v = 1) {
-    if (vol <= 0 || v <= 0) return;
+    if (v <= 0) return;
+    if (vol <= 0 && kind !== 'alert' && kind !== 'alertSoft') return;
     switch (kind) {
       case 'loot': noise(0.08, 0.18 * v, 1500); tone(660, 0.08, 'triangle', 0.08 * v, 0, 0.04); break;
       case 'open': noise(0.12, 0.12 * v, 400, 0, 2500); tone(180, 0.1, 'square', 0.04 * v); break;
@@ -67,6 +72,10 @@ export const sfx = {
       case 'death': tone(220, 0.9, 'sawtooth', 0.12 * v, -150); noise(0.5, 0.1 * v, 100, 0.1, 1200); break;
       case 'error': tone(160, 0.12, 'square', 0.05 * v); break;
       case 'step': noise(0.03, 0.03 * v, 800, 0, 2500); break;
+      // Phase 3 재난: 경보음은 '재난 경보' 음량, 천둥은 효과음 음량
+      case 'thunder': noise(1.2, 0.3 * v, 40, 0, 600); noise(0.25, 0.2 * v, 200, 0, 3000); break;
+      case 'alert': { const a = alertVol; if (a <= 0) break; for (let i = 0; i < 3; i++) { tone(880, 0.22, 'square', 0.09, 0, i * 0.5, alertOut); tone(660, 0.22, 'square', 0.09, 0, i * 0.5 + 0.25, alertOut); } break; }
+      case 'alertSoft': { const a = alertVol; if (a <= 0) break; tone(740, 0.25, 'sine', 0.1, 0, 0, alertOut); tone(988, 0.3, 'sine', 0.08, 0, 0.22, alertOut); break; }
     }
   },
   /** 엔진음: 운전 중 속도 비례 (0이면 정지) */

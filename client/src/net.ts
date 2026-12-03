@@ -112,7 +112,7 @@ class Net {
         const prev = getState().disasters;
         const old = new Map((prev?.list ?? []).map(d => [d.id, d]));
         const list = m.list.map(d => (d.cells || !old.get(d.id)?.cells ? d : { ...d, cells: old.get(d.id)!.cells }));
-        setState({ disasters: { time: m.time, recvAt: performance.now(), list, al: m.al, flags: m.flags, news: m.news } });
+        setState({ disasters: { time: m.time, recvAt: performance.now(), list, al: m.al, flags: m.flags, news: m.news, risk: m.risk ?? {} } });
         break;
       }
       case 'sessionEnd':

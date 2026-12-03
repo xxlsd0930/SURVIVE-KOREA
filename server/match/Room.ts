@@ -25,6 +25,8 @@ const SELF_EVERY_TICKS = Math.max(1, Math.round(TICK_HZ / 5));
 const NEAR_CHAT = 30;
 /** Phase 3: 재난 시스템 (SK_DISASTERS=0 이면 끔 — 기존 회귀 테스트를 재난 없는 조건으로 돌릴 때) */
 const DISASTERS_ON = process.env.SK_DISASTERS !== '0';
+/** Phase 3: 재난 디렉터(랜덤 발생). SK_DIRECTOR=0 이면 강제 발생(개발 훅)만 */
+const DIRECTOR_ON = process.env.SK_DIRECTOR !== '0';
 /** 컨테이너 엔티티 스냅샷 반경 (VIEW_RADIUS 이하) */
 const CONTAINER_VIEW = Math.min(VIEW_RADIUS, envNum('CONTAINER_VIEW', 24));
 
@@ -66,7 +68,7 @@ export class Room {
       .then((w) => {
         if (this.phase === 'ended') return;
         this.world = w;
-        this.sim = new GameSim(w, { seed: this.seed, practice: this.mode === 'practice', now: () => this.elapsedSec(), disasters: DISASTERS_ON });
+        this.sim = new GameSim(w, { seed: this.seed, practice: this.mode === 'practice', now: () => this.elapsedSec(), disasters: DISASTERS_ON, director: DIRECTOR_ON });
         this.genProgress = null;
         this.phase = 'lobby';
         this.broadcastLobby();
@@ -413,6 +415,7 @@ export class Room {
       for (const p of this.players.values()) p.syncFrom(sim);
       this.routeEvents();
       if (this.tickN % SELF_EVERY_TICKS === 0) for (const p of this.players.values()) this.flushSelf(p, false);
+      if (this.sim?.disasters) this.sim.disasters.director.lastTickMs = this.lastTickMs;
       const dirty = w.takeDirtyChunks();
       if (dirty.length) for (const p of this.players.values()) p.resendDirty(w, dirty);
       if (this.tickN % SNAPSHOT_EVERY === 0) this.sendSnapshots(now);
@@ -501,6 +504,7 @@ export class Room {
     const mgr = this.sim?.disasters;
     if (!mgr) return;
     const time = Math.round(this.elapsedSec() * 100) / 100;
+    const risk = mgr.director.regionRisk();
     for (const p of this.players.values()) {
       if (!p.conn) continue;
       const al = mgr.alertsFor(p.x, p.y, p.hasChar);
@@ -508,7 +512,7 @@ export class Room {
       if (p.dVer === mgr.ver && p.dAl === alKey) continue;
       p.dVer = mgr.ver; p.dAl = alKey;
       const list = mgr.list.map(d => { const send = p.dCver.get(d.id) !== d.cver; if (send) p.dCver.set(d.id, d.cver); return mgr.view(d, send); });
-      p.conn.send({ t: 'disasters', time, list, al, flags: { ...mgr.flags }, news: mgr.news.slice(-12) });
+      p.conn.send({ t: 'disasters', time, list, al, flags: { ...mgr.flags }, news: mgr.news.slice(-12), risk });
     }
   }
 

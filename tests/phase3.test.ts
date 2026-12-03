@@ -386,9 +386,112 @@ export function stepIITests(): R[] {
   return out;
 }
 
+export function stepIIITests(): R[] {
+  const out: R[] = [];
+  const test = (name: string, fn: () => string | boolean | void) => {
+    try { const r = fn(); const bad = r === false || (typeof r === 'string' && r.startsWith('✗')); out.push({ name, ok: !bad, detail: typeof r === 'string' ? r : undefined }); }
+    catch (e) { out.push({ name, ok: false, detail: String((e as Error)?.stack || e).slice(0, 400) }); }
+  };
+  const mk = () => { const s = makeSim3({ disasters: true, director: true }); s.sim.spawn(1, 'A', 'busan', 'athlete'); s.sim.spawn(2, 'B', 'busan', 'doctor'); return { ...s, mgr: s.sim.disasters! }; };
+  // 긴 실행 1회를 여러 검사에서 공유 (25분, 1초마다 표본)
+  type Sample = { t: number; active: number; perRegion: number; ids: string[] };
+  let long: { samples: Sample[]; created: { t: number; id: string; forced: boolean; depth: number; region: string | null; mag: number }[]; maxActive: number } | null = null;
+  const runLong = () => {
+    if (long) return long;
+    const { mgr, adv, sim, getNow } = mk();
+    const created: { t: number; id: string; forced: boolean; depth: number; region: string | null; mag: number }[] = [];
+    const seen = new Set<number>();
+    const samples: Sample[] = [];
+    let maxActive = 0;
+    for (let s = 0; s < 1500; s++) {
+      adv(1, () => { for (const c of sim.core.chars.values()) { c.gotInput = true; c.food = 100; c.water = 100; c.hp = Math.max(c.hp, 60); } });
+      for (const d of mgr.list) if (!seen.has(d.id)) { seen.add(d.id); created.push({ t: d.warnAt, id: d.def.id, forced: d.forced, depth: d.depth, region: d.region, mag: d.mag }); }
+      const act = mgr.active();
+      maxActive = Math.max(maxActive, act.length);
+      samples.push({ t: getNow(), active: act.length, perRegion: act.filter(d => d.region === 'busan').length, ids: act.map(d => d.def.id) });
+    }
+    long = { samples, created, maxActive };
+    return long;
+  };
+
+  test('디렉터: 첫 재난은 firstAt 이후, 초반(0~3분)은 위험도 1 이하·연쇄 없음', () => {
+    const L2 = runLong();
+    const first = L2.created[0];
+    const early = L2.created.filter(c => c.t < 180);
+    const sevOk = early.every(c => (DCFG.severity[c.id] ?? 2) <= 1 && c.depth === 0);
+    return first && first.t >= DCFG.director.firstAt && sevOk ? `첫 재난 ${first.t.toFixed(0)}초 ${first.id}, 초반 ${early.length}건` : `✗ first ${first?.t} ${first?.id} early ${early.map(c => c.id + '@' + c.t.toFixed(0)).join(',')}`;
+  });
+
+  test('디렉터: 동시 재난 ≤ 상한, 지역당 ≤ 상한 (연쇄 포함, 25분 내내)', () => {
+    const L2 = runLong();
+    const badA = L2.samples.filter(s => s.active > DCFG.limits.maxConcurrent).length;
+    const badR = L2.samples.filter(s => s.perRegion > DCFG.limits.maxPerRegion).length;
+    return badA === 0 && badR === 0 && L2.maxActive >= 2 ? `최대 동시 ${L2.maxActive}, 생성 ${L2.created.length}건` : `✗ 초과 ${badA}/${badR} 최대 ${L2.maxActive}`;
+  });
+
+  test('디렉터: 시간이 지날수록 강해짐 (후반 평균 위험도·동시 수 > 초반)', () => {
+    const L2 = runLong();
+    const sev = (a: typeof L2.created) => a.reduce((x, c) => x + (DCFG.severity[c.id] ?? 2) + c.mag, 0) / Math.max(1, a.length);
+    const early = L2.created.filter(c => c.t < 600), late = L2.created.filter(c => c.t >= 900);
+    const actE = L2.samples.filter(s => s.t < 600).reduce((a, s) => a + s.active, 0) / 600;
+    const actL = L2.samples.filter(s => s.t >= 900).reduce((a, s) => a + s.active, 0) / Math.max(1, L2.samples.filter(s => s.t >= 900).length);
+    return sev(late) > sev(early) && actL > actE ? `위험도+규모 평균 초반 ${sev(early).toFixed(2)} → 후반 ${sev(late).toFixed(2)}, 평균 동시 ${actE.toFixed(2)} → ${actL.toFixed(2)}` : `✗ ${sev(early)} ${sev(late)} ${actE} ${actL}`;
+  });
+
+  test('디렉터: 구현된 재난만 후보 (NPC 등장 재난은 NPC 시스템 연결 전 제외), 랜덤 발생은 forced=false', () => {
+    const L2 = runLong();
+    const spawnTypes = Object.values(DISASTERS).filter(d => d.effects.some(e => e.type === 'spawn')).map(d => d.id);
+    const { mgr } = mk();
+    const npcReady = mgr.effects.has('spawn');
+    const bad = L2.created.filter(c => c.depth === 0 && (!npcReady && spawnTypes.includes(c.id)));
+    return bad.length === 0 && L2.created.every(c => !c.forced) ? `발생 종류 ${[...new Set(L2.created.map(c => c.id))].join(',')}` : `✗ ${bad.map(c => c.id).join(',')}`;
+  });
+
+  test('디렉터: 같은 지역 재사용 대기 (지역 재난 간격 ≥ regionCooldown, 연쇄 제외)', () => {
+    const L2 = runLong();
+    const reg = L2.created.filter(c => c.region === 'busan' && c.depth === 0);
+    let minGap = 1e9;
+    for (let i = 1; i < reg.length; i++) minGap = Math.min(minGap, reg[i].t - reg[i - 1].t);
+    return reg.length < 2 || minGap >= DCFG.limits.regionCooldown - 0.01 ? `부산 지역 재난 ${reg.length}건, 최소 간격 ${reg.length < 2 ? '-' : minGap.toFixed(0)}초` : `✗ 최소 간격 ${minGap}`;
+  });
+
+  test('디렉터: 재현성 (같은 시드·같은 입력 → 같은 재난 순서)', () => {
+    const seq = () => { const { mgr, adv } = mk(); adv(700); return mgr.list.map(d => `${d.def.id}@${d.warnAt.toFixed(1)}`).join(','); };
+    const a = seq(), b = seq();
+    return a === b && a.length > 0 ? a.slice(0, 120) : `✗ ${a.slice(0, 80)} / ${b.slice(0, 80)}`;
+  });
+
+  test('디렉터 공정성: 최근 재난에 많이 노출된 생존자의 지역은 가중치 감소', () => {
+    const { mgr, setNow } = mk();
+    setNow(700);
+    const st = mgr.director.step(700);
+    const w0 = mgr.director.candidates(700, st).filter(c => c.region === 'busan').reduce((a, c) => a + c.weight, 0);
+    mgr.exposure.set(1, [{ at: 650, sev: 3 }, { at: 680, sev: 3 }]);
+    const w1 = mgr.director.candidates(700, st).filter(c => c.region === 'busan').reduce((a, c) => a + c.weight, 0);
+    return w1 < w0 * 0.5 ? `부산 가중치 ${w0.toFixed(2)} → ${w1.toFixed(2)}` : `✗ ${w0} ${w1}`;
+  });
+
+  test('디렉터: 서버 틱 부하가 높으면 새 재난 보류', () => {
+    const { mgr, adv } = mk();
+    mgr.director.lastTickMs = 80;
+    adv(400, () => { mgr.director.lastTickMs = 80; });
+    return mgr.createdTotal === 0 && mgr.director.skippedLoad > 0 ? `보류 ${mgr.director.skippedLoad}회` : `✗ created ${mgr.createdTotal}`;
+  });
+
+  test('지역 위험도: 진행 중 재난이 걸친 지역만 표시', () => {
+    const { mgr } = mk();
+    const r0 = mgr.director.regionRisk();
+    mgr.create('tsunami', { region: 'busan', x: 130, y: 110, warn: 10, dur: 60, mag: 2 });
+    const r1 = mgr.director.regionRisk();
+    return Object.keys(r0).length === 0 && r1.busan === 3 ? `부산 ${r1.busan}` : `✗ ${JSON.stringify(r0)} ${JSON.stringify(r1)}`;
+  });
+
+  return out;
+}
+
 if (/phase3\.test\.js$/.test(process.argv[1] ?? '')) {
   (async () => {
-    const res: R[] = [...stepITests(), ...stepIITests()];
+    const res: R[] = [...stepITests(), ...stepIITests(), ...stepIIITests()];
     let fail = 0;
     for (const r of res) { if (!r.ok) fail++; console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  — ' + r.detail : ''}`); }
     console.log(`\nPhase 3 단위 테스트: ${res.length - fail}/${res.length} 통과`);

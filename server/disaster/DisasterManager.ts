@@ -14,6 +14,7 @@ import { mulberry32 } from '../util';
 import { applyDamage } from '../game/DamageSystem';
 import { addInfection } from '../game/SurvivalSystem';
 import { WORLD_W } from '../../shared/constants';
+import { Director } from './Director';
 
 const L = DCFG.limits, DM = DCFG.damage;
 
@@ -22,6 +23,8 @@ export interface Disaster {
   x: number; y: number; r: number; mag: number; f: number;
   warnAt: number; startAt: number; spreadAt: number; weakenAt: number; endAt: number;
   depth: number; parent: number | null; ancestry: string[]; forced: boolean;
+  /** 디렉터 초반 구간: 연쇄 재난 굴림 안 함 */
+  noChain: boolean;
   started: boolean; ended: boolean; endedAt: number; nextSpread: number;
   floods: FloodState[]; fire: FireState | null;
   tempIdx: Set<number>; floodIdx: Set<number>; blockIdx: Set<number>; damageIdx: Set<number>;
@@ -58,6 +61,7 @@ export class DisasterManager {
   private hazardAt = 0;
   private restrictMsgAt = new Map<number, number>();
   onNews: ((n: NewsItem) => void) | null = null;
+  readonly director: Director;
 
   constructor(core: SimCore) {
     this.core = core;
@@ -66,6 +70,8 @@ export class DisasterManager {
     this.mut = new WorldMutation(w);
     this.rng = mulberry32((core.seed ^ 0x5d15a57e) >>> 0);
     this.installEnv();
+    this.director = new Director(this);
+    this.director.enabled = false; // GameSim 이 opts.director 로 켠다
   }
 
   now() { return this.core.now(); }
@@ -105,7 +111,7 @@ export class DisasterManager {
       id: ++this.seq, def, region: rg ? rg.def.id : null, regionName: rg ? rg.def.name : global ? '전국' : this.core.world.placeName(x, y),
       x, y, r, mag, f: 0.7 + 0.15 * mag,
       warnAt: now, startAt, spreadAt: startAt + Math.min(6, dur * 0.15), weakenAt: startAt + dur * 0.75, endAt: startAt + dur,
-      depth: o.parent ? o.parent.depth + 1 : 0, parent: o.parent?.id ?? null, ancestry: o.parent ? [...o.parent.ancestry, o.parent.def.id] : [], forced: !!o.forced,
+      depth: o.parent ? o.parent.depth + 1 : 0, parent: o.parent?.id ?? null, ancestry: o.parent ? [...o.parent.ancestry, o.parent.def.id] : [], forced: !!o.forced, noChain: false,
       started: false, ended: false, endedAt: 0, nextSpread: startAt,
       floods: [], fire: null, tempIdx: new Set(), floodIdx: new Set(), blockIdx: new Set(), damageIdx: new Set(), hits: new Set(),
       stats: { flood: 0, fire: 0, blocked: 0, collapsed: 0 },
@@ -116,6 +122,7 @@ export class DisasterManager {
     this.list.push(d);
     this.createdTotal++;
     this.maxDepthSeen = Math.max(this.maxDepthSeen, d.depth);
+    this.director.noteCreated(d);
     this.ver++;
     // 노출 기록 (영향 범위 안 플레이어)
     const sev = DCFG.severity[def.id] ?? 2;
@@ -159,6 +166,7 @@ export class DisasterManager {
       }
       if (d.cellsDirty && now - d.cellsAt >= 1.5) this.rebuildCells(d);
     }
+    this.director.tick();
     // 연쇄 재난
     if (this.pending.length) {
       const due = this.pending.filter(p => p.at <= now);
@@ -181,6 +189,7 @@ export class DisasterManager {
   }
 
   private rollChains(d: Disaster) {
+    if (d.noChain) return;
     for (const c of d.def.chains ?? []) {
       if (this.rng() >= c.chance) continue;
       this.pending.push({ at: d.startAt + c.delay, id: c.id, parent: d });
@@ -202,8 +211,9 @@ export class DisasterManager {
       return null;
     }
     const act = this.active();
-    if (act.length >= L.maxConcurrent + 1) { this.chainsBlocked++; return null; }
-    if (!def.global && act.filter(x => x.region === parent.region).length >= L.maxPerRegion + 1) { this.chainsBlocked++; return null; }
+    // 연쇄도 동시 재난 상한·지역당 상한을 그대로 지킨다 (넘치면 연쇄 취소)
+    if (act.length >= L.maxConcurrent) { this.chainsBlocked++; return null; }
+    if (!def.global && act.filter(x => x.region === parent.region).length >= L.maxPerRegion) { this.chainsBlocked++; return null; }
     const p = def.global ? null : this.placeFor(def, parent.region, parent);
     const d = this.create(id, { region: def.global ? null : parent.region, x: p?.[0], y: p?.[1], mag: parent.mag, parent, warn: Math.max(10, Math.min(L.warnMax, 15)) });
     if (d) { this.chainsSpawned++; this.addNews('news', `[연쇄] ${parent.regionName} ${parent.def.name} 여파로 ${d.def.name} 발생 우려.`, d.id); }

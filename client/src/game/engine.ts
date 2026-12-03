@@ -22,6 +22,7 @@ import { setState, getState, toast, loadSettings } from '../store';
 import { act, closeBox, useSoundFor } from '../actions';
 import { sfx } from '../sfx';
 import { data } from '../data';
+import { WeatherFx, weatherAt } from './weather';
 
 type GameStart = Extract<S2C, { t: 'gameStart' }>;
 type Snap = Extract<S2C, { t: 'snap' }>;
@@ -311,13 +312,18 @@ export class Engine {
 
   private onFx(m: Extract<S2C, { t: 'fx' }>) {
     const now = performance.now() / 1000;
-    const COL: Record<string, string> = { loot: '#e8e0a0', eat: '#a8e08a', drink: '#8ac8f0', heal: '#8af0a8', special: '#ffd860', levelup: '#ffd860', craft: '#e0c890', repair: '#a8c8e8', refuel: '#e8a860', hit: '#ff7a5a', crash: '#ff5a4a', horn: '#ffe070', death: '#ff5a4a' };
+    const COL: Record<string, string> = { loot: '#e8e0a0', eat: '#a8e08a', drink: '#8ac8f0', heal: '#8af0a8', special: '#ffd860', levelup: '#ffd860', craft: '#e0c890', repair: '#a8c8e8', refuel: '#e8a860', hit: '#ff7a5a', crash: '#ff5a4a', horn: '#ffe070', death: '#ff5a4a', lightning: '#e8f0ff' };
     let text = m.text;
     if (!text) {
       if (m.kind === 'loot' && m.item) text = `+ ${data.itemNames[m.item] || m.item}${m.amount && m.amount > 1 ? ` ×${m.amount}` : ''}`;
       else if (m.kind === 'hit' && m.amount) text = `-${Math.round(m.amount)}`;
       else if (m.kind === 'heal' && m.amount) text = `+${Math.round(m.amount)}`;
       else if (m.kind === 'levelup') text = '레벨 업!';
+    }
+    if (m.kind === 'lightning') {
+      const me = this.renderPos();
+      const d = Math.hypot(m.x - me.x, m.y - me.y);
+      if (d < 70) { this.weather.lightning(d < 25); sfx.play('thunder', d < 25 ? 1 : 0.5); }
     }
     if (m.kind === 'swing' && m.id != null && m.id !== this.meId) { const o = this.others.get(m.id); if (o) o.swingT = now; }
     if (m.kind === 'hit') for (const o of this.objs.values()) if (o.k === 't' && Math.hypot(o.x - m.x, o.y - m.y) < 1.2) o.hitT = now;
@@ -327,6 +333,9 @@ export class Engine {
     if (this.fx.length > 40) this.fx.splice(0, this.fx.length - 40);
   }
   shake = 0;
+  /** Phase 3 재난 날씨 연출 (클라이언트 전용) */
+  private weather = new WeatherFx();
+  private weatherT = 0;
 
   private applyMove(x: number, y: number, p: PendingInput) {
     const tile = this.predGet(Math.floor(x), Math.floor(y));
@@ -1005,7 +1014,14 @@ export class Engine {
 
     // 3) 화면 공간: 밤 + 시야, 이름표, 웨이포인트 화살표
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.drawNight(me, night, set.lighting);
+    this.drawNight(me, getState().disasters?.flags.blackout ? Math.min(0.95, night * 1.25 + (night > 0.05 ? 0.1 : 0)) : night, set.lighting);
+    {
+      // 재난 날씨: 내 위치 기준 합성 (입자는 화면 공간)
+      const wdt = this.weatherT ? Math.min(0.1, t - this.weatherT) : 0.016; this.weatherT = t;
+      const wx = weatherAt(me.x, me.y, this.spawned);
+      if (wx.shake > 0 && wx.quakeT < 6 && set.shake) this.shake = Math.max(this.shake, 0.12 * wx.shake * (1 - wx.quakeT / 6));
+      this.weather.draw(ctx, W, H, wdt, wx, set.gfx, this.rs);
+    }
     if (set.showNames) {
       const fs = Math.round(12 * this.rs);
       ctx.font = `bold ${fs}px "Noto Sans KR","Noto Sans CJK KR","Malgun Gothic",sans-serif`;

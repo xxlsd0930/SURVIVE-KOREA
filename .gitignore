@@ -3,3 +3,4 @@ dist/
 public/dist/
 var/
 *.log
+__pycache__/

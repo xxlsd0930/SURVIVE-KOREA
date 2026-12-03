@@ -24,7 +24,7 @@ export interface AppState {
   regionCounts: Record<string, number>;
   mapPlayers: MapPlayer[];
   /** Phase 3 재난 상태 (서버 'disasters' 메시지, cells 는 바뀐 재난에만 와서 이전 값을 유지) */
-  disasters: { time: number; recvAt: number; list: DisasterView[]; al: number[]; flags: { blackout: boolean; comms: boolean; ash: boolean; famine: boolean }; news: NewsItem[] } | null;
+  disasters: { time: number; recvAt: number; list: DisasterView[]; al: number[]; flags: { blackout: boolean; comms: boolean; ash: boolean; famine: boolean }; news: NewsItem[]; risk: Record<string, number> } | null;
   chat: ChatLine[];
   toast: { text: string; at: number } | null;
   error: string | null;
@@ -120,9 +120,11 @@ export function toast(text: string) {
  */
 export interface Settings {
   zoom: number; showNames: boolean; volume: number;
+  /** Phase 3: 재난 경보음 음량 (효과음과 별도) */
+  alertVolume: number;
   gfx: 'high' | 'medium' | 'low'; fpsCap: number; renderScale: number; lighting: 'high' | 'low'; shadows: boolean; shake: boolean; camSmooth: 'off' | 'normal' | 'strong';
 }
-export const DEFAULT_SETTINGS: Settings = { zoom: 2, showNames: true, volume: 0.6, gfx: 'high', fpsCap: 0, renderScale: 1, lighting: 'high', shadows: true, shake: true, camSmooth: 'normal' };
+export const DEFAULT_SETTINGS: Settings = { zoom: 2, showNames: true, volume: 0.6, alertVolume: 0.7, gfx: 'high', fpsCap: 0, renderScale: 1, lighting: 'high', shadows: true, shake: true, camSmooth: 'normal' };
 export function loadSettings(): Settings {
   try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('sk.settings') || '{}') }; } catch { return { ...DEFAULT_SETTINGS }; }
 }

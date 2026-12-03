@@ -607,4 +607,5 @@ async def main():
         json.dump({'results': results, 'notes': notes}, f, ensure_ascii=False, indent=1)
     sys.exit(0 if passed == len(results) else 1)
 
-asyncio.run(main())
+if __name__ == '__main__':  # e2e_p3 가 도우미 함수를 가져다 쓴다
+    asyncio.run(main())

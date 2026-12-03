@@ -11,6 +11,7 @@ import { InventoryPanel, BoxPanel, CraftPanel, ItemCell, SKILL_NAME } from './In
 import { act } from '../actions';
 import { VEH, vehName } from '../game/vehicles';
 import type { SkillId } from '../../../shared/protocol';
+import { DisasterAlert, DisasterStatus, DisasterPanel, drawDisasters, pickDisaster, RISK_COLOR } from './Disasters';
 
 const fmt = (sec: number) => { const s = Math.max(0, Math.floor(sec)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const dayLabel = (d: number) => (d < 0.22 || d > 0.8 ? '밤' : d < 0.3 ? '새벽' : d < 0.7 ? '낮' : '저녁');
@@ -48,6 +49,7 @@ export function GameScreen() {
           {s.craftOpen && <CraftPanel />}
           {s.vehMenu != null && <VehicleMenu id={s.vehMenu} />}
           {s.death && !s.alive && <DeathScreen />}
+          <DisasterAlert />
           {s.showMap && <FullMap />}
           {s.menuOpen && <EscMenu />}
           {s.showDebug && <DebugOverlay />}
@@ -118,7 +120,7 @@ function TopCenter({ practice }: { practice: boolean }) {
         <span style={{ fontSize: 13, color: '#c2a060' }}>{hud.day}</span>
         {practice && <span className="tag warn">연습 모드</span>}
       </div>
-      <div style={{ fontSize: 11, color: '#8b8b84', marginTop: 4 }}>재난 경보 Phase 3 예정</div>
+      <DisasterStatus />
     </div>
   );
 }
@@ -177,6 +179,8 @@ function Minimap() {
           g.fillStyle = '#000'; g.beginPath(); g.moveTo(x, y - 3.5); g.lineTo(x + 3.5, y); g.lineTo(x, y + 3.5); g.lineTo(x - 3.5, y); g.closePath(); g.fill();
           g.fillStyle = v.s === 'boat' ? '#7fd0ff' : '#ff8a3a'; g.beginPath(); g.moveTo(x, y - 2.5); g.lineTo(x + 2.5, y); g.lineTo(x, y + 2.5); g.lineTo(x - 2.5, y); g.closePath(); g.fill();
         }
+        // Phase 3 재난 범위·피해 칸
+        drawDisasters(g, (x, y) => [(x - p.x) * sc + S / 2, (y - p.y) * sc + S / 2], sc, now, { labels: false, clip: [0, 0, S, S] });
         // 웨이포인트
         const wp = getState().waypoint;
         if (wp) {
@@ -404,6 +408,9 @@ function DeathScreen() {
 function FullMap() {
   const s = useStore();
   const ref = useRef<HTMLCanvasElement>(null);
+  const [selD, setSelD] = useState<number | null>(null);
+  const selRef = useRef<number | null>(null);
+  selRef.current = selD;
   useEffect(() => {
     let raf = 0;
     const draw = (now: number) => {
@@ -420,8 +427,10 @@ function FullMap() {
         for (const r of data.regions) {
           const p = regionXY(r);
           g.fillStyle = 'rgba(0,0,0,.7)'; g.fillText(r.name, ox + p.x * sc + 5, oy + p.y * sc + 1);
-          g.fillStyle = r.id === 'seoul' ? '#ff6a5a' : '#eee'; g.fillText(r.name, ox + p.x * sc + 4, oy + p.y * sc);
+          const risk = getState().disasters?.risk?.[r.id] ?? 0;
+          g.fillStyle = risk ? RISK_COLOR[Math.min(3, risk)] : r.id === 'seoul' ? '#ff6a5a' : '#eee'; g.fillText(r.name, ox + p.x * sc + 4, oy + p.y * sc);
         }
+        drawDisasters(g, (x, y) => [ox + x * sc, oy + y * sc], sc, now, { labels: true, selected: selRef.current });
         g.font = '11px "Noto Sans KR","Noto Sans CJK KR",sans-serif';
         for (const [lo, la, name] of data.geo?.towns || []) {
           const x = ox + ((lo - 125.9) / 4) * WORLD_W * sc, y = oy + ((38.7 - la) / 5.7) * WORLD_H * sc;
@@ -454,6 +463,8 @@ function FullMap() {
     const W = c.clientWidth, H = c.clientHeight;
     const sc = Math.min(W / WORLD_W, H / WORLD_H) * 0.96;
     const ox = (W - WORLD_W * sc) / 2, oy = (H - WORLD_H * sc) / 2;
+    const hit = pickDisaster((wx, wy) => [ox + wx * sc, oy + wy * sc], ev.clientX - r.left, ev.clientY - r.top);
+    if (hit != null) { setSelD(hit); return; } // 재난 아이콘 클릭: 상세 보기
     const x = (ev.clientX - r.left - ox) / sc, y = (ev.clientY - r.top - oy) / sc;
     if (x < 0 || y < 0 || x > WORLD_W || y > WORLD_H) return;
     setState({ waypoint: { x, y } });
@@ -461,13 +472,14 @@ function FullMap() {
   return (
     <div onMouseDown={e => e.stopPropagation()} style={{ position: 'absolute', inset: 40, background: 'rgba(5,8,10,.96)', border: '1px solid #444', display: 'flex', zIndex: 35 }}>
       <div style={{ flex: 1, position: 'relative', minWidth: 0 }}><canvas ref={ref} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', cursor: 'crosshair' }} onClick={e => setWp(e, false)} onContextMenu={e => setWp(e, true)} /></div>
-      <div style={{ width: 260, padding: 16, borderLeft: '1px solid #333', fontSize: 13 }}>
+      <div style={{ width: 300, padding: 16, borderLeft: '1px solid #333', fontSize: 13, overflowY: 'auto' }}>
         <div style={{ fontSize: 18, fontWeight: 800, marginBottom: 10 }}>전국 생존자 지도</div>
         <div><span style={{ color: '#4aa3ff' }}>●</span> 나 · <span style={{ color: '#6fbf5f' }}>●</span> 생존자 · <span style={{ color: '#e8c860' }}>■</span> 발견한 차량 · <span style={{ color: '#5ac8ff' }}>○</span> 목적지</div>
-        <div style={{ marginTop: 6, fontSize: 12, color: '#c9c5b6' }}>지도 클릭: 웨이포인트 지정 · 우클릭: 해제</div>
+        <div style={{ marginTop: 6, fontSize: 12, color: '#c9c5b6' }}>지도 클릭: 웨이포인트 지정 · 우클릭: 해제 · 재난 아이콘 클릭: 상세</div>
+        <div style={{ marginTop: 4, fontSize: 12, color: '#c9c5b6' }}>재난 칸: <span style={{ color: '#3c96e6' }}>■</span> 침수 <span style={{ color: '#ff641e' }}>■</span> 화재 <span style={{ color: '#ff2828' }}>■</span> 도로 차단 <span style={{ color: '#968264' }}>■</span> 손상 · 점선 원: 예고</div>
+        <DisasterPanel selected={selD} onSelect={setSelD} />
         <div style={{ marginTop: 10, color: '#8b8b84', lineHeight: 1.6 }}>
-          표시: 생존자 닉네임과 위치(서버 제공)<br />
-          파티원·악명·재난 범위·구호물자·보스 위치: <span style={{ color: '#c2a060' }}>Phase 3~5 예정</span><br />
+          파티원·악명·구호물자·보스 위치: <span style={{ color: '#c2a060' }}>Phase 4~5 예정</span><br />
           게임 내 좌표와 닉네임만 사용합니다.
         </div>
         <div style={{ marginTop: 12 }}>
@@ -512,7 +524,8 @@ function DebugOverlay() {
       청크 {d?.chunks} · 지면 캐시 {d?.canvases}장 ({f1(d?.canvasMB)}MB) · 정적 캐시 {d?.staticChunks}청크/{d?.staticItems}개<br />
       렌더 오브젝트 {d?.renderObjs} · 잔해 {d?.wrecks} · 차량 {d?.vehicles} · 엔티티 {d?.objs} · 주변 플레이어 {d?.others}<br />
       예측 오차 {d?.err.toFixed(3)} 타일 · 미확인 입력 {d?.pending} · 속도배율 {d?.sm?.toFixed(2)} · 달리기 {d?.cr ? 'O' : 'X'}<br />
-      {ns.p3 ? <>서버 P3: 활성 청크 {ns.p3.hotChunks}+{ns.p3.warmChunks} · 소음 {ns.p3.noises} · 활성 갱신 {ns.p3.activeMs.toFixed(2)}ms</> : '서버 P3: -'}
+      {ns.p3 ? <>서버 P3: 활성 청크 {ns.p3.hotChunks}+{ns.p3.warmChunks} · 소음 {ns.p3.noises} · 활성 갱신 {ns.p3.activeMs.toFixed(2)}ms<br />
+        재난 {ns.p3.disasters ?? '-'} (누적 {ns.p3.disastersTotal ?? '-'}, 연쇄 {ns.p3.chains ?? 0}/차단 {ns.p3.chainsBlocked ?? 0}) · 처리 {(ns.p3.disasterMs ?? 0).toFixed(2)}ms · 침수 {ns.p3.floodTiles ?? 0} · 화재 {ns.p3.fireTiles ?? 0} · 도로 차단 {ns.p3.roadBlocks ?? 0} · 영구 손상 {ns.p3.permTiles ?? 0}</> : '서버 P3: -'}
     </div>
   );
 }

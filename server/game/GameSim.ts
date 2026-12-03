@@ -31,12 +31,12 @@ export class GameSim {
   /** Phase 3 재난 관리자 (opts.disasters 이고 월드가 지형 변경(set)을 지원할 때만) */
   readonly disasters: DisasterManager | null = null;
 
-  constructor(world: SimWorld, opts: { seed: number; practice: boolean; now: () => number; disasters?: boolean }) {
+  constructor(world: SimWorld, opts: { seed: number; practice: boolean; now: () => number; disasters?: boolean; director?: boolean }) {
     this.core = new SimCore(world, opts.seed, opts.practice, opts.now);
     initContainers(this.core);
     this.vehicleInit = initVehicles(this.core);
     initTargets(this.core);
-    if (opts.disasters && typeof world.set === 'function') this.disasters = new DisasterManager(this.core);
+    if (opts.disasters && typeof world.set === 'function') { this.disasters = new DisasterManager(this.core); this.disasters.director.enabled = !!opts.director; }
   }
 
   /** Phase 3 재난이 덮어쓸 환경 함수 */
