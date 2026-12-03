@@ -2,6 +2,7 @@
 # 실행: node build.mjs && python3 tests/e2e2.py
 # 서버를 임시 포트·임시 DB로 직접 띄우고 끝나면 그 PID만 종료한다. 스크린샷: var/shots/qa_*.png
 import asyncio, json, os, random, subprocess, sys, tempfile, time, math, urllib.request
+if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace'); sys.stderr.reconfigure(encoding='utf-8', errors='replace')  # Windows cp949 콘솔·리다이렉트 대비
 from playwright.async_api import async_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

@@ -6,6 +6,7 @@
 # 서버를 임시 포트·임시 DB·SK_TEST_HOOKS=1 로 직접 띄우고 끝나면 그 PID만 종료한다. 스크린샷: var/shots/qa2_*.png
 # 순간이동(tp)·사망(kill)은 SK_TEST_HOOKS 전용 debug 메시지이며, 사용한 곳은 결과에 [tp]/[hook] 으로 표시한다.
 import asyncio, json, os, random, subprocess, sys, tempfile, time, math, urllib.request
+if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace'); sys.stderr.reconfigure(encoding='utf-8', errors='replace')  # Windows cp949 콘솔·리다이렉트 대비
 from playwright.async_api import async_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -17,6 +18,10 @@ WORLD_W, WORLD_H = 1920, 3328
 LON_MIN, LON_MAX, LAT_MIN, LAT_MAX = 125.9, 129.9, 33.0, 38.7
 results = []
 notes = []
+# Phase 3.5: 고정 시드·재난/NPC 조건 (환경 변수로 변경). 기본 = 시드 12345, 재난·NPC 기본 설정
+SEED = os.environ.get('E2E_SEED', '12345')
+DISASTERS = os.environ.get('E2E_DISASTERS', '1')
+NPCS = os.environ.get('E2E_NPCS', '1')
 
 def check(name, ok, detail=''):
     results.append({'name': name, 'ok': bool(ok), 'detail': str(detail)})
@@ -196,6 +201,81 @@ async def market_run(pg, label, max_boxes=8, region_id=None):
     res['building'] = b['type']
     return res
 
+async def save_fail(pg, tag, extra=None):
+    """실패 시 화면·상태 저장 (Phase 3.5 지시서 11절: 시드·위치·대상 ID·서버 응답)"""
+    try:
+        await pg.screenshot(path=os.path.join(OUT, f'fail_{tag}.png'))
+        st = await pg.evaluate("JSON.stringify({me: __SK.me, self: __SK.self && {inv: __SK.self.inv, alive: __SK.self.alive, vehicle: __SK.self.vehicle}, target: __SK.target, hud: __SK.hud})")
+        with open(os.path.join(OUT, f'fail_{tag}.json'), 'w', encoding='utf8') as f:
+            json.dump({'seed': SEED, 'state': json.loads(st), 'extra': extra}, f, ensure_ascii=False, indent=1, default=str)
+        note(f'실패 자료 저장: var/shots/fail_{tag}.png/.json')
+    except Exception as e:
+        note(f'실패 자료 저장 실패 {tag}: {e}')
+
+async def walk_server_path(pg, x, y, box=False, tries=6):
+    """서버 지도 기준 경로(qaPath, 테스트 훅)를 받아 실제 이동 키로 걷는다. 청크 로딩·막힘 시 현재 위치에서 다시 계획.
+    반환: (성공 여부, 기록)"""
+    log = []
+    for k in range(tries):
+        r = await pg.evaluate(f"__qaDbg('qaPath', {{x:{x}, y:{y}, box:{'true' if box else 'false'}, margin:{40 + k * 20}}})")
+        if not r or not r.get('ok'):
+            log.append(('plan', r)); await pg.wait_for_timeout(500); continue
+        if not r['path']: return True, log  # 이미 도착
+        # 긴 경로는 앞부분(경유점 40개)만 걷고 다시 계획한다 → 청크 로드·이동 오차 반영
+        seg = r['path'][:40]
+        w = await pg.evaluate(f"__SK.followPath({json.dumps(seg)})")
+        log.append(('walk', len(r['path']), w))
+        if w is True and len(seg) == len(r['path']): return True, log
+        await pg.wait_for_timeout(300)
+    return False, log
+
+async def specialty_run(pg, label, region_id, prof_check=True):
+    """Phase 3.5 5-2: 출생 지역 특산품 보장 상자까지 실제 키 입력으로 걸어가 E 조사 → 특산품 획득 → 아이템 ID 확인.
+    보장 상자 위치는 SK_TEST_HOOKS 전용 qaSpecialty 로만 얻는다 (일반 플레이어에게 공개하지 않음). 순간이동 없음."""
+    spec_id = next(r for r in json.loads(urllib.request.urlopen(URL + 'data/regions.json').read())['regions'] if r['id'] == region_id)['specialty']
+    info = await pg.evaluate(f"__qaDbg('qaSpecialty', {{region:'{region_id}'}})")
+    out = {'item': spec_id, 'info': info, 'walked': False, 'opened': False, 'got': 0, 'tp': 0}
+    if not info or not info.get('ok'):
+        return out
+    me0 = await pg.evaluate("__SK.me")
+    out['dist0'] = round(math.hypot(info['x'] - me0['srvX'], info['y'] - me0['srvY']), 1)
+    ok, log = await walk_server_path(pg, info['x'], info['y'], box=True, tries=10)
+    out['walked'] = ok; out['walkLog'] = log[-3:]
+    if not ok:
+        await save_fail(pg, f'specialty_walk_{label}', out); return out
+    await pg.wait_for_timeout(400)
+    # E 로 조사 — 상호작용 대상이 그 상자가 될 때까지 Q 로 순환 (서버가 거리·벽을 다시 검증)
+    for _ in range(6):
+        tgt = await pg.evaluate("__SK.target")
+        if tgt and tgt.get('id') == info['cid']: break
+        await pg.keyboard.press('KeyQ'); await pg.wait_for_timeout(200)
+    out['target'] = await pg.evaluate("__SK.target")
+    await pg.keyboard.press('KeyE')
+    box = await until(pg, f"window.__SK.box && window.__SK.box.items && window.__SK.box.box && window.__SK.box.box.id === {info['cid']} && !(window.__SK.self && window.__SK.self.job) && window.__SK.box", 10)
+    if not box:
+        await save_fail(pg, f'specialty_open_{label}', out); return out
+    out['opened'] = True
+    items = await pg.evaluate("__SK.box.items")
+    sp = [it for it in items if it['id'] == spec_id]
+    out['boxItems'] = [it['id'] for it in items]
+    before = await pg.evaluate(f"(__SK.self.inv||[]).filter(i=>i&&i.id==='{spec_id}').reduce((a,i)=>a+i.q,0)")
+    for it in sp:
+        r = await pg.evaluate(f"__qaAct({{k:'take', box:{{t:'c', id:{info['cid']}}}, uid:{it['uid']}}})")
+        out.setdefault('take', []).append(r)
+    await pg.wait_for_timeout(600)
+    after = await pg.evaluate(f"(__SK.self.inv||[]).filter(i=>i&&i.id==='{spec_id}').reduce((a,i)=>a+i.q,0)")
+    out['got'] = after - before
+    out['uids'] = await pg.evaluate(f"(__SK.self.inv||[]).filter(i=>i&&i.id==='{spec_id}').map(i=>i.uid)")
+    await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
+    await pg.evaluate("__qaAct({k:'closeBox'})")
+    # 재조사: 특산품이 다시 생성되지 않아야 한다
+    r = await pg.evaluate(f"__qaAct({{k:'search', box:{{t:'c', id:{info['cid']}}}}})")
+    await until(pg, f"window.__SK.box && window.__SK.box.box && window.__SK.box.box.id === {info['cid']} && !(window.__SK.self && window.__SK.self.job)", 8)
+    again = await pg.evaluate("__SK.box ? __SK.box.items.map(i=>i.id) : null")
+    out['research'] = again
+    await pg.evaluate("__qaAct({k:'closeBox'})")
+    return out
+
 async def use_item_ui(pg, item_id):
     """인벤토리(Tab) → 우클릭 → '사용' 클릭 (실제 UI)"""
     uid = await pg.evaluate(f"(window.__SK.self.inv.find(i=>i&&i.id==='{item_id}')||{{}}).uid")
@@ -218,8 +298,13 @@ ROUTE_JS = """
   const e = window.__SK_engine; const s = __SK.vehicle; if (!e || !s) return null;
   const v = __SK.vehicles.find(v => v.id === s.id); if (!v) return null;
   const ROAD = new Set([8,9,10,11,20,21,22,24,25,26]);
-  const ok = (x, y) => { for (let dy=-1; dy<=1; dy++) for (let dx=-1; dx<=1; dx++) if (!ROAD.has(e.tileAt(x+dx, y+dy))) return false; return true; };
   const sx = Math.floor(v.x), sy = Math.floor(v.y), R = 110, W = 2*R+1;
+  // Phase 3.5: 다른 차량(주차 차량)은 타일이 아니라 차체로 충돌 → 차체 중심선 주변 칸을 막는다
+  const blockV = new Set();
+  for (const o of __SK.vehicles) { if (o.id === v.id || Math.abs(o.x - v.x) > R || Math.abs(o.y - v.y) > R) continue;
+    for (let f = -1; f <= 1; f += 0.5) { const px = o.x + Math.cos(o.a) * 1.6 * f, py = o.y + Math.sin(o.a) * 1.6 * f;
+      for (let dy=-2; dy<=2; dy++) for (let dx=-2; dx<=2; dx++) if (Math.hypot(dx, dy) <= 2.2) blockV.add((Math.floor(px)+dx) + ',' + (Math.floor(py)+dy)); } }
+  const ok = (x, y) => { if (blockV.has(x + ',' + y)) return false; for (let dy=-1; dy<=1; dy++) for (let dx=-1; dx<=1; dx++) if (!ROAD.has(e.tileAt(x+dx, y+dy))) return false; return true; };
   const prev = new Int32Array(W*W).fill(-1), id = (x,y)=>(y-sy+R)*W+(x-sx+R);
   // 시작점이 여유 폭이 없으면 가장 가까운 여유 칸에서 시작
   let st = null; for (let r=0; r<6 && !st; r++) for (let dy=-r; dy<=r && !st; dy++) for (let dx=-r; dx<=r; dx++) if (ok(sx+dx, sy+dy)) { st=[sx+dx, sy+dy]; break; }
@@ -233,25 +318,38 @@ ROUTE_JS = """
 }
 """
 
-async def drive_route(pg, seconds, toward):
-    """도로 경로(클라이언트가 받은 청크 타일로 BFS)를 키 입력(W/A/D/S/Space)으로 따라가는 자동 조향. 서버 권한 물리는 그대로"""
-    t_end = time.time() + seconds
+DRIVE_LOG = []
+
+async def drive_route(pg, seconds, toward, tag='drive'):
+    """도로 경로(클라이언트가 받은 청크 타일로 BFS)를 키 입력(W/A/D/S/Space)으로 따라가는 자동 조향. 서버 권한 물리는 그대로.
+    Phase 3.5: 측정값(누적 거리·직선 변위·평균 속도·충돌·연료·내구도·막힘·경로 재계획·노면)을 DRIVE_LOG 에 남긴다"""
+    t0 = time.time(); t_end = t0 + seconds
     start = await pg.evaluate("__SK.vehicle && (__SK.vehicles.find(v=>v.id===__SK.vehicle.id)||null)")
+    s0 = await pg.evaluate("__SK.vehicle")
     route = None; wi = 0; last_plan = 0; stuck_t = 0.0; held = set(); dist_sum = 0.0; prevp = None
+    m = {'tag': tag, 'collisions': 0, 'stuck': 0, 'replans': 0, 'noroute': 0, 'tiles': {}, 'samples': 0, 'maxSpeed': 0.0, 'hpDrops': 0}
+    prev_sp = 0.0; prev_h = start['h'] if start else None
     async def setkeys(ks):
         nonlocal held
         for k in held - ks: await pg.keyboard.up(k)
         for k in ks - held: await pg.keyboard.down(k)
         held = set(ks)
     while time.time() < t_end:
-        v = await pg.evaluate("(() => { const s=__SK.vehicle; if(!s) return null; const e=__SK.vehicles.find(v=>v.id===s.id); return e ? {x:e.x,y:e.y,a:e.a,sp:s.speed} : null })()")
+        v = await pg.evaluate("(() => { const s=__SK.vehicle; if(!s) return null; const e=__SK.vehicles.find(v=>v.id===s.id); const en=window.__SK_engine; return e ? {x:e.x,y:e.y,a:e.a,sp:s.speed,h:e.h,t:en?en.tileAt(Math.floor(e.x),Math.floor(e.y)):-1} : null })()")
         if not v: break
+        m['samples'] += 1; m['tiles'][str(v['t'])] = m['tiles'].get(str(v['t']), 0) + 1
+        m['maxSpeed'] = max(m['maxSpeed'], abs(v['sp']))
+        # 충돌 추정: 0.2초 사이 속도 절댓값이 3 이상 급감(브레이크 키를 누르지 않은 상태) 또는 내구도 감소
+        if abs(prev_sp) - abs(v['sp']) > 3 and 'Space' not in held and 'KeyS' not in held: m['collisions'] += 1
+        if prev_h is not None and v['h'] < prev_h: m['hpDrops'] += 1; m.setdefault('drops', []).append(round(prev_h - v['h'], 1))
+        prev_sp = v['sp']; prev_h = v['h']
         if prevp: dist_sum += math.hypot(v['x'] - prevp[0], v['y'] - prevp[1])
         prevp = (v['x'], v['y'])
         if route is None or time.time() - last_plan > 6 or wi >= len(route) - 2:
             r = await pg.evaluate(f"({ROUTE_JS})({toward[0]}, {toward[1]})")
-            last_plan = time.time()
+            last_plan = time.time(); m['replans'] += 1
             if r and r['path']: route = r['path']; wi = 0
+            else: m['noroute'] += 1
         if not route: await setkeys({'KeyW'}); await pg.wait_for_timeout(200); continue
         while wi < len(route) - 1 and math.hypot(route[wi][0] - v['x'], route[wi][1] - v['y']) < 5: wi += 1
         tx, ty = route[min(len(route) - 1, wi + 2)]
@@ -264,15 +362,25 @@ async def drive_route(pg, seconds, toward):
         if abs(v['sp']) < 0.6 and 'KeyW' in held: stuck_t += 0.2
         else: stuck_t = 0
         if stuck_t > 1.6:
+            m['stuck'] += 1
             await setkeys({'KeyS', 'KeyA' if d > 0 else 'KeyD'}); await pg.wait_for_timeout(1200)
             stuck_t = 0; route = None; continue
         await setkeys(ks)
         await pg.wait_for_timeout(200)
+    elapsed = time.time() - t0
     await setkeys(set())
     await hold(pg, ['Space'], 1500)
     end = await pg.evaluate("__SK.vehicle && (__SK.vehicles.find(v=>v.id===__SK.vehicle.id)||null)")
-    if not start or not end: return 0.0, 0.0
-    return math.hypot(end['x'] - start['x'], end['y'] - start['y']), dist_sum
+    s1 = await pg.evaluate("__SK.vehicle")
+    if not start or not end: DRIVE_LOG.append(m); return 0.0, 0.0
+    disp = math.hypot(end['x'] - start['x'], end['y'] - start['y'])
+    m.update({'vehicle': start['id'], 'type': start['s'], 'start': [round(start['x'], 1), round(start['y'], 1), round(start['a'], 2)],
+              'end': [round(end['x'], 1), round(end['y'], 1)], 'path': round(dist_sum, 1), 'disp': round(disp, 1), 'sec': round(elapsed, 1),
+              'avgSpeed': round(dist_sum / max(1e-6, elapsed), 2), 'fuel': [s0 and round(s0['fuel'], 1), s1 and round(s1['fuel'], 1)],
+              'drops': m.get('drops', []), 'hp': [start['h'], end['h']], 'maxSpeed': round(m['maxSpeed'], 2), 'toward': [round(toward[0]), round(toward[1])]})
+    DRIVE_LOG.append(m)
+    note(f"주행 측정 {tag}: " + json.dumps({k: m[k] for k in ('vehicle', 'type', 'path', 'disp', 'sec', 'avgSpeed', 'maxSpeed', 'collisions', 'hpDrops', 'drops', 'stuck', 'replans', 'noroute', 'fuel', 'hp', 'start', 'end')}, ensure_ascii=False))
+    return disp, dist_sum
 
 async def drive(pg, seconds, toward=None):
     """실제 키 입력 운전. 막히면 후진+조향. toward=(x,y) 면 그 방향으로 조향 시도"""
@@ -309,8 +417,11 @@ async def drive(pg, seconds, toward=None):
 
 async def find_good_vehicle(pg, max_n=12):
     vs = await pg.evaluate("__SK.vehicles"); me = await pg.evaluate("__SK.me")
-    cand = [v for v in vs if v['s'] in ('sedan', 'suv', 'compact', 'police', 'ambulance', 'truck', 'military') and not (v['f'] & 2) and v.get('dr') is None]
-    cand.sort(key=lambda v: (v['x'] - me['x']) ** 2 + (v['y'] - me['y']) ** 2)
+    # Phase 3.5 6절: 주행 조건 고정 — 승용차·SUV 우선, 내구도 70 이상(가까운 순). 없으면 기존 후보
+    base = [v for v in vs if v['s'] in ('sedan', 'suv', 'compact', 'police', 'ambulance', 'truck', 'military') and not (v['f'] & 2) and v.get('dr') is None]
+    good = [v for v in base if v['s'] in ('sedan', 'suv') and v['h'] >= 70]
+    d2 = lambda v: (v['x'] - me['x']) ** 2 + (v['y'] - me['y']) ** 2
+    cand = sorted(good, key=d2) + sorted([v for v in base if v not in good], key=d2)
     return cand[:max_n]
 
 async def board(pg, v, tp_label):
@@ -327,7 +438,8 @@ async def board(pg, v, tp_label):
 async def main():
     global ITEMS
     db = os.path.join(tempfile.gettempdir(), f'sk-e2ep2-{PORT}.db')
-    env = dict(os.environ, PORT=str(PORT), DB_FILE=db, MIN_PLAYERS='2', COUNTDOWN_SEC='2', SK_TEST_HOOKS='1')
+    env = dict(os.environ, PORT=str(PORT), DB_FILE=db, MIN_PLAYERS='2', COUNTDOWN_SEC='2', SK_TEST_HOOKS='1', SK_SEED=SEED, SK_DISASTERS=DISASTERS, SK_NPCS=NPCS)
+    note(f'조건: 시드 {SEED}, 재난 {"켬" if DISASTERS != "0" else "끔"}, NPC {"켬" if NPCS != "0" else "끔"}, 포트 {PORT}')
     log = open(os.path.join(tempfile.gettempdir(), f'e2ep2-srv-{PORT}.log'), 'w')  # Windows 호환 (Phase 2.5)
     srv = subprocess.Popen(['node', '--no-warnings', os.path.join(ROOT, 'dist', 'server.js')], cwd=ROOT, env=env, stdout=log, stderr=log)
     try:
@@ -360,44 +472,56 @@ async def main():
             check('B 대전 의사 출생', sb and selfB['prof'] == 'doctor' and '대전' in (placeB or ''), f"place={placeB} 시작={[i['id'] for i in selfB['inv'] if i]}")
             check('직업 시작 아이템(정비사 수리도구 / 의사 붕대)', any(i and i['id'] == 'toolkit' for i in selfA['inv']) and any(i and i['id'] == 'bandage' for i in selfB['inv']))
 
-            # 2. 파밍
-            la, lb = await asyncio.gather(loot_some(A, 'A', want_special=True, max_boxes=16), loot_some(B, 'B', want_special=True, max_boxes=16))
+            # 2-1. 지역 특산품 (Phase 3.5 5-2): 보장 상자까지 실제 키 입력으로 걸어가 E 조사 — 순간이동 없음
+            spA, spB = await asyncio.gather(specialty_run(A, 'A', 'busan'), specialty_run(B, 'B', 'daejeon'))
+            for nm, sp in (('A', spA), ('B', spB)):
+                info = sp.get('info') or {}
+                bd = info.get('building') or {}
+                check(f"{nm} 지역 특산품 획득 (보장 상자까지 도보 + E 조사, tp 없음)", sp['walked'] and sp['opened'] and sp['got'] >= 1,
+                      f"{sp['item']} +{sp['got']} uid={sp.get('uids')} 상자#{info.get('cid')} 건물#{bd.get('id')}({bd.get('type')},{bd.get('region')}) 출생점 거리 {sp.get('dist0')} 걸음={sp['walked']} 상자 {sp.get('boxItems')} {'' if sp['walked'] else sp.get('walkLog')}")
+                check(f"{nm} 특산품 상자 재조사 시 특산품 재생성 없음", sp['opened'] and sp.get('research') is not None and sp['item'] not in (sp.get('research') or []), f"재조사 내용 {sp.get('research')}")
+
+            # 2-2. 일반 파밍
+            la, lb = await asyncio.gather(loot_some(A, 'A', max_boxes=16), loot_some(B, 'B', max_boxes=16))
             for nm, pg, lr in (('A', A, la), ('B', B, lb)):
                 cats = {cat(i) for i in await inv_ids(pg)}
                 check(f'{nm} 건물 탐색·파밍(실제 E 조사 + 모두 가져가기)', lr['opened'] >= 1 and len(lr['got']) >= 1,
                       f"조사 {lr['opened']}회, 걸어서 접근 {lr['walked']}회, tp {lr['tp']}회, 새 아이템 {lr['got']}")
-                if lr['tp']: note(f"[tp] {nm} 파밍: 컨테이너 접근 {lr['tp']}회 순간이동(도보 경로 실패 또는 시야 밖 컨테이너)")
+                if lr['tp']: note(f"[tp] {nm} 일반 파밍: 컨테이너 접근 {lr['tp']}회 순간이동(도보 경로 실패 또는 시야 밖 컨테이너) — 특산품 판정과 무관")
                 check(f'{nm} 식량·물 보유', ('food' in cats or 'special' in cats) and 'drink' in cats, sorted(cats))
                 check(f'{nm} 장비류 보유(무기·방어구·도구·의료·재료)', bool(cats & {'weapon', 'armor', 'tool', 'med', 'material', 'part', 'fuel'}), sorted(cats))
-                specials = [i for i in await inv_ids(pg) if cat(i) == 'special']
-                extra = ''
-                if not specials:
-                    mr = await market_run(pg, nm, region_id={'A': 'busan', 'B': 'daejeon'}[nm])
-                    specials = [i for i in await inv_ids(pg) if cat(i) == 'special']
-                    extra = f" (시장/마트 추가 탐색: {mr.get('building')} 상자 {mr['opened']}개)"
-                check(f'{nm} 지역 특산품 획득', bool(specials), (specials or '탐색한 상자에서 못 찾음') and f'{specials}{extra}')
             await A.screenshot(path=os.path.join(OUT, 'qa2_02_A_loot.png')); await B.screenshot(path=os.path.join(OUT, 'qa2_03_B_loot.png'))
 
             # 3. 음식 사용(UI) → 생존 상태 회복, 특산품 효과
             await B.evaluate("__qaDbg('damage', {amount: 25})")
             await B.wait_for_timeout(600)
             st0 = await B.evaluate("__SK.me && __SK.state.stats")
-            food = next((i for i in await inv_ids(B) if cat(i) == 'special'), None) or next((i for i in await inv_ids(B) if cat(i) == 'food'), None)
+            food = 'daejeon_bread' if 'daejeon_bread' in await inv_ids(B) else next((i for i in await inv_ids(B) if cat(i) == 'food'), None)
+            q0 = await B.evaluate(f"(__SK.self.inv||[]).filter(i=>i&&i.id==='{food}').reduce((a,i)=>a+i.q,0)") if food else 0
             used = await use_item_ui(B, food) if food else False
             await B.wait_for_timeout(800)
             st1 = await B.evaluate("__SK.state.stats")
-            check('B 음식 사용(인벤토리 UI 우클릭 → 사용)', used and st1 and st0 and (st1['food'] >= st0['food']), f"{food}: 포만감 {st0 and st0['food']}→{st1 and st1['food']}")
+            q1 = await B.evaluate(f"(__SK.self.inv||[]).filter(i=>i&&i.id==='{food}').reduce((a,i)=>a+i.q,0)") if food else 0
+            fed = st1 and st0 and (st1['food'] > st0['food'] or st0['food'] >= 99)
+            check('B 대전 특산 빵 사용(인벤토리 UI 우클릭 → 사용) → 포만감 회복', food == 'daejeon_bread' and used and q1 == q0 - 1 and fed, f"{food}: 수량 {q0}→{q1}, 포만감 {st0 and st0['food']}→{st1 and st1['food']}")
             band = await use_item_ui(B, 'bandage')
             await B.wait_for_timeout(800)
             st2 = await B.evaluate("__SK.state.stats")
             check('B 붕대 사용 → 체력 회복 [hook: 체력 25 감소 후]', band and st2['hp'] > st1['hp'], f"hp {st1['hp']}→{st2['hp']}")
-            sp_items = [i for i in await inv_ids(A) if cat(i) == 'special']
-            if sp_items:
-                buf0 = await A.evaluate("(__SK.self.buffs||[]).length")
-                okA = await use_item_ui(A, sp_items[0])
+            # 부산 어묵(포만감 +30, 스태미나 +40): 먼저 달려서 스태미나를 줄인 뒤 사용 → 수량 1 감소 + 스태미나 증가로 효과 확인
+            if 'busan_eomuk' in await inv_ids(A):
+                await hold(A, ['ShiftLeft', 'KeyW'], 3500); await hold(A, ['ShiftLeft', 'KeyS'], 3500)
+                await A.wait_for_timeout(300)
+                q0 = await A.evaluate("(__SK.self.inv||[]).filter(i=>i&&i.id==='busan_eomuk').reduce((a,i)=>a+i.q,0)")
+                s0 = await A.evaluate("__SK.state.stats")
+                okA = await use_item_ui(A, 'busan_eomuk')
                 await A.wait_for_timeout(800)
-                fxs = await A.evaluate("JSON.stringify(__SK.self.buffs||[])")
-                check('A 특산품 사용 → 효과', okA, f"{sp_items[0]} buffs={fxs[:120]}")
+                q1 = await A.evaluate("(__SK.self.inv||[]).filter(i=>i&&i.id==='busan_eomuk').reduce((a,i)=>a+i.q,0)")
+                s1 = await A.evaluate("__SK.state.stats")
+                eff = s1['stamina'] > s0['stamina'] + 10 or (s0['stamina'] >= s0.get('maxStamina', 100) - 1 and s1['food'] > s0['food'])
+                check('A 부산 어묵 사용 → 효과(스태미나·포만감)', okA and q1 == q0 - 1 and eff, f"수량 {q0}→{q1}, 스태미나 {s0['stamina']}→{s1['stamina']}, 포만감 {s0['food']}→{s1['food']}")
+            else:
+                check('A 부산 어묵 사용 → 효과(스태미나·포만감)', False, '부산 어묵 없음')
             await A.screenshot(path=os.path.join(OUT, 'qa2_04_A_special.png'))
 
             # 4. A 차량 발견 → 수리 또는 주유 → 운전
@@ -438,7 +562,7 @@ async def main():
                 fuel0 = (await A.evaluate("__SK.vehicle"))['fuel'] if entered else None
                 dj = json.loads(urllib.request.urlopen(URL + 'data/regions.json').read())['regions']
                 djr = next(r for r in dj if r['id'] == 'daejeon')
-                dist, path_len = await drive_route(A, 40, (lon_x(djr['lon']), lat_y(djr['lat'])))
+                dist, path_len = await drive_route(A, 40, (lon_x(djr['lon']), lat_y(djr['lat'])), 'A_busan_40s')
                 vstate = await A.evaluate("__SK.vehicle")
                 check('A 실제 키보드 운전 40초 (부산 시내, 대전 방향)', entered and path_len > 40, f"주행 {path_len:.1f}타일(직선 변위 {dist:.1f}), 연료 {fuel0:.1f}→{vstate['fuel']:.1f}" if vstate and fuel0 is not None else f'주행 {path_len:.1f}')
                 check('운전 시 연료 소모', vstate and fuel0 is not None and vstate['fuel'] < fuel0)
@@ -476,7 +600,7 @@ async def main():
                 check('승객(B) 입력으로 차량 제어 불가', abs(spd) < 0.3, f'속도 {spd:.2f}')
                 # 서울 방향 실제 운전 30초
                 seoul = next(r for r in dj if r['id'] == 'seoul')
-                d2disp, d2 = await drive_route(A, 30, (lon_x(seoul['lon']), lat_y(seoul['lat'])))
+                d2disp, d2 = await drive_route(A, 30, (lon_x(seoul['lon']), lat_y(seoul['lat'])), 'AB_daejeon_30s')
                 await A.wait_for_timeout(1200)
                 va = await A.evaluate(f"__SK.vehicles.find(v=>v.id==={vid2})"); vb = await B.evaluate(f"__SK.vehicles.find(v=>v.id==={vid2})")
                 ma = await A.evaluate("__SK.me"); mb2 = await B.evaluate("__SK.me")
@@ -546,6 +670,29 @@ async def main():
                   cntB0 = await B.evaluate(f"(__SK.self.inv||[]).filter(i=>i&&i.id==='{last['id']}').reduce((a,i)=>a+i.q,0)")
                   sa_ = await A.evaluate(f"__qaAct({{k:'search', box:{{t:'c', id:{o['id']}}}}})")
                   await until(A, "window.__SK.box && !window.__SK.self.job", 8)
+                  # Phase 3.5 8절: 동시 획득 전 준비 확인 — 최신 self, 슬롯·무게 여유, 두 사람 모두 같은 상자를 열었고 대상 uid 가 남아 있음
+                  iw = (ITEMS.get(last['id']) or {}).get('w', 1) * last['q']
+                  prep = {}
+                  for nm, pg in (('A', A), ('B', B)):
+                      for _k in range(4):
+                          st = await pg.evaluate("(() => { const s=__SK.self; return {free:(s.inv||[]).filter(x=>!x).length, w:s.weight, mw:s.maxWeight, inv:(s.inv||[]).filter(Boolean).map(i=>({uid:i.uid,id:i.id,q:i.q})) }; })()")
+                          if st['free'] >= 1 and st['mw'] - st['w'] >= iw + 0.1: break
+                          # 여유가 없으면 무거운 일반 물건 하나를 정상 '버리기' 행동으로 내려놓는다(준비 단계, 판정과 무관)
+                          heavy = max(st['inv'], key=lambda i: (ITEMS.get(i['id']) or {}).get('w', 0) * i['q'])
+                          await pg.evaluate(f"__qaAct({{k:'drop', uid:{heavy['uid']}}})"); await pg.wait_for_timeout(400)
+                          note(f'동시 획득 준비: {nm} 가방 여유 확보 위해 {heavy["id"]} 버림 (빈칸 {st["free"]}, 무게 {st["w"]:.1f}/{st["mw"]:.1f})')
+                      prep[nm] = st
+                  seesA = await A.evaluate(f"!!(__SK.box && __SK.box.box.id==={o['id']} && __SK.box.items.some(i=>i.uid==={last['uid']}))")
+                  seesB = await B.evaluate(f"!!(__SK.box && __SK.box.box.id==={o['id']} && __SK.box.items.some(i=>i.uid==={last['uid']}))")
+                  left_n = await B.evaluate("__SK.box ? __SK.box.items.length : -1")
+                  ready = seesA and seesB and left_n == 1 and all(prep[k]['free'] >= 1 and prep[k]['mw'] - prep[k]['w'] >= iw + 0.1 for k in prep)
+                  prep_txt = f"A {prep['A']['free']}칸 {prep['A']['w']:.1f}/{prep['A']['mw']:.1f}, B {prep['B']['free']}칸 {prep['B']['w']:.1f}/{prep['B']['mw']:.1f}, 상자 열림 A={seesA} B={seesB}, 남은 {left_n}, 대상 {last['id']}#{last['uid']} 무게 {iw}"
+                  if not ready:
+                      note('동시 획득 준비 실패 → 다른 상자로: ' + prep_txt)
+                      await save_fail(A, 'race_prep_A', {'box': o, 'last': last, 'prep': prep}); continue
+                  check('동시 획득 준비(최신 상태·빈칸·무게·두 사람 상자 열림·대상 uid·남은 수량 1)', True, prep_txt)
+                  cntA0 = await A.evaluate(f"(__SK.self.inv||[]).filter(i=>i&&i.id==='{last['id']}').reduce((a,i)=>a+i.q,0)")
+                  cntB0 = await B.evaluate(f"(__SK.self.inv||[]).filter(i=>i&&i.id==='{last['id']}').reduce((a,i)=>a+i.q,0)")
                   ra, rb = await asyncio.gather(
                       A.evaluate(f"__qaAct({{k:'take', box:{{t:'c', id:{o['id']}}}, uid:{last['uid']}}})"),
                       B.evaluate(f"__qaAct({{k:'take', box:{{t:'c', id:{o['id']}}}, uid:{last['uid']}}})"))
@@ -555,7 +702,7 @@ async def main():
                   hasB = (await B.evaluate(f"(__SK.self.inv||[]).filter(i=>i&&i.id==='{last['id']}').reduce((a,i)=>a+i.q,0)")) > cntB0
                   boxLeft = await B.evaluate("__SK.box ? __SK.box.items.length : -1")
                   oks = [bool(ra.get('ok')), bool(rb.get('ok'))]
-                  check('동일 컨테이너 마지막 아이템 동시 획득 → 1명만 성공 [tp]', oks.count(True) == 1 and (hasA != hasB), f"A={ra.get('ok')}({ra.get('msg','')}) B={rb.get('ok')}({rb.get('msg','')}) 수량증가 A={hasA} B={hasB} 상자 남은 {boxLeft} 아이템={last['id']}")
+                  check('동일 컨테이너 마지막 아이템 동시 획득 → 1명만 성공 + 상자에서 제거 [tp]', oks.count(True) == 1 and (hasA != hasB) and boxLeft == 0, f"A={ra.get('ok')}({ra.get('msg','')}) B={rb.get('ok')}({rb.get('msg','')}) 수량증가 A={hasA} B={hasB} 상자 남은 {boxLeft} 아이템={last['id']}")
                   race_done = True
                   break
               if race_done: break
@@ -606,7 +753,7 @@ async def main():
     passed = sum(1 for r in results if r['ok'])
     print(f'\n실제 브라우저 Phase 2 시나리오: {passed}/{len(results)} 통과')
     with open(os.path.join(ROOT, 'var', 'e2e_p2_result.json'), 'w', encoding='utf8') as f:
-        json.dump({'results': results, 'notes': notes}, f, ensure_ascii=False, indent=1)
+        json.dump({'seed': SEED, 'disasters': DISASTERS, 'npcs': NPCS, 'results': results, 'notes': notes, 'drive': DRIVE_LOG}, f, ensure_ascii=False, indent=1)
     sys.exit(0 if passed == len(results) else 1)
 
 if __name__ == '__main__':  # e2e_p3 가 도우미 함수를 가져다 쓴다

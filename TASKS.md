@@ -1,7 +1,7 @@
 # TASKS — 진행 현황과 다음 작업
 
-최종 갱신: 2026-12-03 (Phase 3 완료 — Phase 4는 승인 대기)
-상세 근거: `docs/PHASE3_REPORT.md`, `docs/PHASE2_5_REPORT.md`, `docs/DEVLOG.md`, `docs/TEST_REPORT.md`, `docs/PERFORMANCE.md`
+최종 갱신: 2026-12-04 (Phase 3.5 안정화 완료 — Phase 4는 승인 대기, 브랜치 `phase3.5`)
+상세 근거: `docs/PHASE3_5_REPORT.md`, `docs/PHASE3_REPORT.md`, `docs/PHASE2_5_REPORT.md`, `docs/DEVLOG.md`, `docs/TEST_REPORT.md`, `docs/PERFORMANCE.md`
 
 ---
 
@@ -100,20 +100,30 @@
 - 문서: `docs/PHASE3_REPORT.md`, `PHASE3_BALANCE.md`, `DISASTER_SYSTEM.md`, `NPC_SYSTEM.md` 신규, README·ARCHITECTURE·TEST_REPORT·PERFORMANCE·DEVLOG 갱신
 - 도구: `disasterCheck director [seed] [분] [인원]` 이 NPC 포함·걷기 모의, `perf_render.py --p3`, `load20` 결과에 Phase 3 지표
 
+### Phase 3.5 — 안정화 (완료, 브랜치 `phase3.5`, 기준 태그 `phase3-final` = `23d7baf`)
+- 기준선(수정 전, 직접 실행): `npm test` 236/236, `e2e2` 17/17, `e2e_p3`·`e2e_p2` 는 Windows 출력 인코딩(cp949) 예외로 중단 — 이 PC 에 Python playwright·Chromium 설치 후 실행
+- 특산품: 서버 보장 정상, 실패 원인은 시나리오 → QA 훅 `qaSpecialty`·`qaPath`(SK_TEST_HOOKS 전용, `server/match/qaHooks.ts`) + `followPath` 조향(cross-track, 1칸 문). 부산 어묵·대전 빵을 출생 → 도보 → E 조사로 획득, 재조사 재생성 없음, 사용 효과 확인
+- 30초 동승: 원인은 테스트(내구도 낮은 차, 주차 차량 충돌). 기준 30타일 유지, 결과 101~121타일. 측정값 기록
+- 동시 획득 준비 판정, 아이템·사망 동시성 단위 12개(`tests/phase35.test.ts`, 원장 비교), 끊긴 캐릭터 행동 거부(`GameSim.handleAction`)
+- 3시드 지도 회귀 + 복합 재난 전·중·후 경로 도구 `tools/routeRegression.ts` 24/24
+- 2·4인 부하 4/4, 렌더 측정(`docs/PERFORMANCE.md` Phase 3.5)
+- 최종: `npm test` 248/248, `e2e2` 17/17, `e2e_p3` 17/17 × 3, `e2e_p2` 44/44 × 3 연속 + 재난·NPC 끔 44/44
+
 ---
 
 ## 2. 남은 작업
 
 ### 2-1. Phase 2.5에서 미룬 것 (배포 전 단계로 연기 — 사용자 지침)
 - [ ] 20인 부하 테스트, Phase 2 행동 부하 시나리오 A~H, 1/4/10/20인 비교, 5분·30분 혼합 부하 (행동 부하 스크립트 미작성. 측정 수단은 준비됨)
-- [ ] `tests/e2e_p2.py` 전체 Phase 2 브라우저 시나리오 안정화 (Phase 3 단계 v 에서 4회 실행: 최고 40/41 — 특산품 획득 실패 반복)
-  - [ ] 특산품 보장 상자(`specialty`)를 찾아가도록 변경
-  - [ ] 동시 획득 전에 두 캐릭터 가방 공간 확보
-  - [ ] 시장 선택을 건물 ID·지역 ID(`buildingRegions`/`regionIds`) 기반으로 변경
-  - [ ] 실패 시 스크린샷·상태 저장
-  - [ ] `walkTo` 개선(재계획, 청크 로드 대기)
+- [x] `tests/e2e_p2.py` 전체 Phase 2 브라우저 시나리오 안정화 — Phase 3.5 에서 44/44 × 3 연속
+  - [x] 특산품 보장 상자(`specialty`)를 찾아가도록 변경
+  - [x] 동시 획득 전에 두 캐릭터 가방 공간 확보
+  - [x] 시장 선택을 건물 ID·지역 ID 기반으로 변경
+  - [x] 실패 시 스크린샷·상태 저장
+  - [x] `walkTo` 개선(서버 지도 경로·재계획·cross-track 조향)
+  - [ ] 일반 파밍·장거리 이동·동시 획득 위치 잡기의 순간이동(tp) 제거
 - [ ] 2인 실제 플레이: 부산 → 대전 → 서울 합류 주행
-- [ ] 회귀 테스트 신규 추가: 사망+아이템 이동 복제, 끊김 직후 가져가기, 운전자 끊김
+- [x] 회귀 테스트 신규 추가: 사망+아이템 이동 복제, 끊김 직후 가져가기, 운전자 끊김 (Phase 3.5 `phase35.test.ts`)
 - [ ] `tools/travelTime` 확장: 연료·내구도·차체 크기 지표, 예상 시간 기준 게이트 선택
 - [ ] 실제 저사양 GPU PC 측정 (지금은 CPU 4배 감속 에뮬레이션으로 대체)
 
@@ -130,6 +140,11 @@
 - [ ] NPC·재난 그래픽·소리 실제 에셋
 - [ ] 20인·30분 이상 부하 (배포 전 단계)
 
+### 2-5. Phase 3.5 에서 남은 것
+- [ ] 4인 부하에서 최대 44ms 틱 1회, 서울 잔해 렌더 127ms 프레임 1회 — 원인 미확인
+- [ ] 테스트 자동 조향이 도심에서 30~40초에 1~6회 벽 충돌 (판정은 통과)
+- [ ] `e2e_p2` 재난·NPC 끔 조건 반복 실행, 다른 시드 실행
+
 ### 2-3. 이후 Phase (미구현)
 | Phase | 내용 |
 |---|---|
@@ -141,7 +156,9 @@
 
 ## 3. 다음에 이어서 할 내용
 
-**Phase 3 완료. Phase 4는 사용자 승인 전 착수하지 않는다.**
+**Phase 3.5 완료 (2026-12-04). Phase 4는 사용자 승인 전 착수하지 않는다.**
+- Phase 4 착수 승인 기록: **없음** (승인 시 날짜와 함께 여기에 기록한 뒤 착수 — Phase 3.5·4 통합 지시서 2절)
+- Phase 4 는 통합 지시서 PART B(4-A PvP → 4-B 악명 → 4-C 현상금 → 4-D 파티 → 4-E 지도 → 4-F 테스트) 순서로 진행 예정
 
 Phase 4(플레이어 간 전투·악명·범죄 기록·현상금·파티) 착수 시 연결 지점:
 - 피해: `applyDamage` 원인 `player` (방어구 적용 경로 이미 있음), `EquipmentSystem.pickTarget` 에 플레이어 대상 추가

@@ -174,6 +174,8 @@ export class GameSim {
     const c = core.chars.get(pid);
     if (!c) return { ok: false, msg: '캐릭터가 없습니다' };
     if (!c.alive) return { ok: false, msg: '사망 상태입니다' };
+    // Phase 3.5: 끊긴 캐릭터의 행동 거부 (네트워크 경로는 이미 막혀 있으나 시뮬레이션에서도 보장 — 끊김 직후 재요청·복제 방지)
+    if (!c.connected) return { ok: false, msg: '연결이 끊긴 상태입니다' };
     if (!a || typeof a !== 'object') return { ok: false, msg: '잘못된 요청' };
     switch (a.k) {
       case 'search': return this.search(c, a.box);

@@ -6,7 +6,7 @@ import { net, loadProfile } from './net';
 import { loadData } from './data';
 import { session } from './session';
 import './actions';
-import { walkTo, nearestContainerSpot } from './testhooks';
+import { walkTo, followPath, nearestContainerSpot } from './testhooks';
 import { MainMenu, NameEntry, ServerBrowser, Friends, HowTo, SettingsPage, Credits, Ended } from './ui/Menus';
 import { Lobby } from './ui/Lobby';
 import { GameScreen, Toast } from './ui/GameScreen';
@@ -58,7 +58,7 @@ net.connect(prof.name || '생존자');
   get npcs() { const e = session.engine; return e ? [...e.npcs.values()].map(o => ({ id: o.id, s: o.s, x: o.x, y: o.y, h: o.h, dead: o.dead })) : []; },
   /** 월드 좌표 → 페이지(CSS) 좌표 (실제 마우스 클릭 테스트용) */
   screenOf(x: number, y: number) { const e = session.engine; if (!e) return null; const s = e.worldToScreen(x, y); const c = e.canvas; const r = c.getBoundingClientRect(); const k = r.width / c.width; return { x: r.left + s.x * k, y: r.top + s.y * k }; },
-  walkTo, nearestContainerSpot,
+  walkTo, followPath, nearestContainerSpot,
   net,
 };
 

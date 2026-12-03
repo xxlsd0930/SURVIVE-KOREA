@@ -226,6 +226,8 @@ export class GameSim {
 - `new GameSim(world, {..., disasters, director, npcs, ambientNpcs})` — 단위 테스트는 기본 꺼짐, 실제 방은 켜짐.
 - `SK_DISASTERS=0`, `SK_DIRECTOR=0`, `SK_NPCS=0`, `SK_AMBIENT=0`.
 - 개발 훅(`SK_TEST_HOOKS=1` 전용): `disaster` `endDisaster` `disasterInfo` `timeWarp` `tile` `spawnNpc` `npcInfo` `clearNpcs`.
+- Phase 3.5 QA 훅(`SK_TEST_HOOKS=1` 전용, `server/match/qaHooks.ts`): `qaSpecialty`(지역 특산품 보장 상자 ID·건물), `qaRegionBuildings`(지역 소속 건물), `qaPath`(서버 지도 + 차량 차체 장애물 기준 도보 경로 — 이동은 클라이언트 `__SK.followPath` 가 실제 키 상태로 수행), `qaMe`. 일반 실행 경로·스냅샷에는 특산품 보장 정보가 없다.
+- `GameSim.handleAction` 은 사망·**끊김** 상태 캐릭터의 행동을 거부한다(Phase 3.5).
 
 ## P3-5. 방 루프
 `Room.startLoop`: 목표 시각을 따라가는 `setTimeout` 루프 (밀린 틱 최대 4개 따라잡기, 더 밀리면 포기). `setInterval` 은 Windows 에서 50ms 요청이 57~59ms 가 되어 고정 dt 시뮬레이션이 느려졌다.

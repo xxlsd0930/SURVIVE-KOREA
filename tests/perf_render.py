@@ -5,6 +5,7 @@
 #  - drawMs : 한 프레임 그리기(draw)에 쓴 CPU 시간 — vsync 와 무관한 렌더 비용
 # 장면 이동에는 SK_TEST_HOOKS 순간이동(tp)을 쓴다. 이 스크립트는 렌더 성능 측정용이며 도보·주행 성공 판정에 쓰지 않는다.
 import asyncio, json, os, random, subprocess, sys, tempfile, time, urllib.request, argparse
+if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace'); sys.stderr.reconfigure(encoding='utf-8', errors='replace')  # Windows cp949 콘솔·리다이렉트 대비
 from playwright.async_api import async_playwright
 
 ap = argparse.ArgumentParser()

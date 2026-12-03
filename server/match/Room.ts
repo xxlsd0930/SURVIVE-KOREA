@@ -12,6 +12,8 @@ import { blockedAt, lineClear } from '../../shared/physics';
 import { PLAYER_RADIUS } from '../../shared/constants';
 import { cleanText } from '../net/validate';
 import type { Conn } from '../net/Conn';
+import { qaSpecialty, qaRegionBuildings, qaPath } from './qaHooks';
+import { bodyCircles, VehiclePhysDef } from '../../shared/vehicle';
 
 const envNum = (k: string, d: number) => { const v = Number(process.env[k]); return Number.isFinite(v) && v > 0 ? v : d; };
 export const MIN_PLAYERS = envNum('MIN_PLAYERS', 2);
@@ -380,6 +382,23 @@ export class Room {
       case 'clearNpcs': { const npcs = this.sim.npcs; let k = 0; if (npcs) for (const n of [...npcs.npcs.values()]) if (!n.persistent) { npcs.npcs.delete(n.id); npcs.grid.remove(n); k++; } res = { ok: true, removed: k }; break; }
       case 'timeWarp': { const sec = num(d.sec, 0); if (sec > 0 && sec <= 1800) { this.startedAt -= sec * 1000; res = { ok: true, elapsed: this.elapsedSec() }; } else res = { ok: false }; break; }
       case 'tile': { const tx = num(d.x, p.x), ty = num(d.y, p.y); res = { ok: true, t: this.world!.get(tx, ty) }; break; }
+      // ---- Phase 3.5 QA: 고정 시드 특산품 보장 상자·지역 소속 건물·서버 지도 기준 도보 경로 (이동은 실제 키 입력) ----
+      case 'qaSpecialty': res = typeof d.region === 'string' ? qaSpecialty(this.world!, d.region) : { ok: false }; break;
+      case 'qaRegionBuildings': res = typeof d.region === 'string' ? { ok: true, list: qaRegionBuildings(this.world!, d.region, Array.isArray(d.types) ? d.types.filter((t): t is string => typeof t === 'string') : ['market', 'mart']) } : { ok: false }; break;
+      case 'qaPath': {
+        const me = this.sim.me(p.id) as { x: number; y: number } | null;
+        if (!me) { res = { ok: false, msg: 'no char' }; break; }
+        const vs = (this.sim as unknown as { core: { vehicles: Map<number, { def: unknown; st: { x: number; y: number; a: number } }> } }).core.vehicles;
+        const obstacles = [...vs.values()].filter(v => Math.hypot(v.st.x - me.x, v.st.y - me.y) < 400).flatMap(v => bodyCircles(v.def as VehiclePhysDef, v.st.x, v.st.y, v.st.a));
+        res = qaPath(this.world!, me.x, me.y, { x: num(d.x, me.x), y: num(d.y, me.y), box: d.box === true }, Math.max(10, Math.min(120, num(d.margin, 40))), 900_000, obstacles);
+        break;
+      }
+      case 'qaMe': {
+        const core = (this.sim as unknown as { core: { chars: Map<number, { x: number; y: number; vehicle: number | null; alive: boolean }> } }).core;
+        const ch = core.chars.get(p.id);
+        res = ch ? { ok: true, x: ch.x, y: ch.y, vehicle: ch.vehicle, alive: ch.alive, region: this.world!.regionIdAt(ch.x, ch.y) } : { ok: false };
+        break;
+      }
       // 순간이동: 테스트에서 길찾기 없이 대상 옆에 서기 위함. GameSim 공개 API 에 없어서 내부 상태를 직접 바꾼다(테스트 전용).
       case 'tp': case 'tpBehindWall': {
         const tx = num(d.x, p.x), ty = num(d.y, p.y);

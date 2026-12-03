@@ -36,6 +36,7 @@ async function main() {
     ['Pipeline(합성 데이터)', 'pipeline.test.js', ['--gen']],
     ['Game 단위(GameSim)', 'game.test.js', []],
     ['Phase 3 단위(재난·NPC·전투)', 'phase3.test.js', []],
+    ['Phase 3.5 단위(아이템·사망 동시성)', 'phase35.test.js', []],
     ['Server 스모크(가상 클라이언트 2)', 'smoke2.js', []],
     ['탐색 점검(물리·출입·세션·퍼징)', 'explore.js', []],
   ];

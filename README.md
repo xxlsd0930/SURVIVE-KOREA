@@ -87,28 +87,30 @@ npm start            # 빌드 후 서버 실행 → http://localhost:8080
 - 실제 지도 모드에서도 도시 격자 도로 일부, 건물 배치, 가구, 추정 표고는 게임용 생성물이며 타일별 출처(generated)로 구분된다. 출처·라이선스는 `NOTICE`, `data/raw/SOURCES.md`.
 - 운전 중 차량 위치는 클라이언트 예측 없이 보간만 한다(서버와 배율이 어긋나 튀는 것을 방지).
 
-## 테스트 결과 요약 (자세한 내용: `docs/TEST_REPORT.md`, `docs/PHASE3_REPORT.md`)
+## 테스트 결과 요약 (자세한 내용: `docs/TEST_REPORT.md`, `docs/PHASE3_5_REPORT.md`)
 
-| 구분 | 결과 (Phase 3 최종) |
+| 구분 | 결과 (Phase 3.5 최종, 2026-12-04) |
 |---|---|
-| `npm test` 전체 (실제 지도, Phase 3 단위 56개 포함) | 236/236 |
+| `npm test` 전체 (실제 지도, Phase 3 단위 56개·Phase 3.5 단위 12개 포함) | 248/248 |
 | 실제 브라우저 — Phase 1 회귀 (`e2e2.py`) | 17/17 |
-| 실제 브라우저 — 재난·NPC (`e2e_p3.py`, 실제 마우스 공격·E 상호작용) | 17/17 |
-| 실제 브라우저 2개 — Phase 2 전체 시나리오 (`e2e_p2.py`) | 4회 최고 40/41 — **미통과** (특산품 획득 등 시나리오 약점) |
-| 가상 클라이언트 6명 부하 (220초, 재난·NPC 발생 포함) | 통과 — 틱 p95 1.7ms, 스냅샷 100ms |
+| 실제 브라우저 — 재난·NPC (`e2e_p3.py`, 실제 마우스 공격·E 상호작용) | 17/17 × 3 |
+| 실제 브라우저 2개 — Phase 2 전체 시나리오 (`e2e_p2.py`, 시드 12345) | 44/44 × 3 연속 (+ 재난·NPC 끔 44/44) |
+| 가상 클라이언트 2·4명 분산·밀집 (60초) | 통과 — 틱 p95 ≤0.62ms, 20.0Hz, 스냅샷 100ms |
+| 복합 재난 전·중·후 서울·제주 경로 (3시드) | 24/24 |
 | 이동 시간(승용차) | 남양주 1.1 · 대전 2.7 · 대구 3.7 · 부산 5.2분 (목표 범위 안) |
 | 20인·30분 이상 부하, 사람 플레이 밸런스 | **미실행** (배포 전 단계) |
 
 ## 알려진 문제
 
-- `tests/e2e_p2.py` 브라우저 시나리오가 지역 특산품 획득에서 자주 실패한다(시나리오가 특산품 보장 상자를 찾아가지 않음).
+- `tests/e2e_p2.py` 의 일반 파밍·장거리 이동·동시 획득 위치 잡기는 아직 순간이동(테스트 훅)을 쓴다(결과에 `[tp]` 표시). 특산품·주행 판정은 실제 입력.
+- CPU 4배 감속에서 1% low FPS 가 60 미만(16~66).
 - 재난·NPC 밸런스는 자동 테스트·모의로만 확인했다. 사람 플레이 확인 미실행.
 - 우호 NPC가 모이면 이름표가 겹친다. 원거리 NPC는 멈춰 있다.
 - SUV는 일부 구간이 목표 범위를 조금 벗어난다. 서울 주변 버려진 차량이 화면을 많이 채운다.
 
 ## 문서
 
-`docs/ARCHITECTURE.md`(설계·에이전트 계약), `docs/DEVLOG.md`(개발 기록), `docs/TEST_REPORT.md`, `docs/PERFORMANCE.md`, `docs/PHASE2_BALANCE.md`·`docs/PHASE3_BALANCE.md`(밸런스 수치), `docs/PHASE3_REPORT.md`, `docs/DISASTER_SYSTEM.md`, `docs/NPC_SYSTEM.md`, `docs/DATA_PIPELINE.md`, `NOTICE`.
+`docs/ARCHITECTURE.md`(설계·에이전트 계약), `docs/DEVLOG.md`(개발 기록), `docs/TEST_REPORT.md`, `docs/PERFORMANCE.md`, `docs/PHASE2_BALANCE.md`·`docs/PHASE3_BALANCE.md`(밸런스 수치), `docs/PHASE3_REPORT.md`, `docs/PHASE3_5_REPORT.md`, `docs/DISASTER_SYSTEM.md`, `docs/NPC_SYSTEM.md`, `docs/DATA_PIPELINE.md`, `NOTICE`.
 
 ## 다음 단계
 - Phase 4(PvP·악명·범죄 기록·파티)는 승인 후 착수한다. 남은 작업 목록은 `TASKS.md`.
@@ -128,3 +130,10 @@ npm start            # 빌드 후 서버 실행 → http://localhost:8080
 - **함께 고친 것:** Windows에서 서버가 20Hz가 아니라 약 17Hz로 돌던 문제(타이머), 버린 청크를 다시 요청해도 서버가 안 보내던 문제.
 - **테스트:** `npm test` 236/236, 브라우저 `e2e2` 17/17·`e2e_p3` 17/17, 6인 가상 부하 통과. `e2e_p2` 미통과(알려진 문제).
 - **상세:** `docs/PHASE3_REPORT.md`
+
+## Phase 3.5 (2026-12-04) — 안정화
+- **고친 것:** Phase 2 브라우저 시나리오(특산품 보장 상자까지 실제로 걸어가 E 조사, 1칸 문 통과 조향, 차량 조건 고정), 테스트 출력 인코딩(Windows), 끊긴 캐릭터 행동 거부(서버), 부하 도구 Windows CPU 측정.
+- **추가:** 아이템·사망 동시성 단위 테스트(원장 비교), 복합 재난 경로 회귀 도구 `tools/routeRegression.ts`.
+- **테스트:** `npm test` 248/248, `e2e2` 17/17, `e2e_p3` 17/17 × 3, `e2e_p2` 44/44 × 3 연속.
+- **미실행:** 20인·장시간 부하, 사람 플레이. Phase 4 는 승인 대기.
+- **상세:** `docs/PHASE3_5_REPORT.md`

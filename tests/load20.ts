@@ -70,7 +70,8 @@ async function main() {
 
     // 측정 구간
     for (const b of bots) { b.stats.snapIntervals = []; b.stats.snaps = 0; b.startWander(Math.random() < 0.5); }
-    const tick: number[] = [], rss: number[] = [];
+    const tick: number[] = [], rss: number[] = [], heap: number[] = [], cpuH: number[] = [];
+    let lastH: any = null, net0: any = null;
     const cpu0 = procCpuTicks(srv.pid!), wall0 = Date.now();
     const clk = 100; // USER_HZ
     let healthFail = 0;
@@ -79,13 +80,19 @@ async function main() {
     while (Date.now() < end) {
       try {
         const h: any = await (await fetch(`${base}/api/health`)).json();
-        tick.push(h.maxTickMs); rss.push(h.rssMB);
+        tick.push(h.maxTickMs); rss.push(h.rssMB); heap.push(h.heapMB);
+        if (typeof h.cpuPct === 'number') cpuH.push(h.cpuPct); // Phase 3.5: process.cpuUsage 기반 (Windows 포함)
+        if (!net0) net0 = { ...h.net, t: Date.now() };
+        lastH = h;
         const r3 = h.tick?.[0]?.p3; if (r3) { p3 = r3; maxNpc = Math.max(maxNpc, r3.npcs ?? 0); maxDis = Math.max(maxDis, r3.disasters ?? 0); }
       } catch { healthFail++; }
       await sleep(500);
     }
     const cpu1 = procCpuTicks(srv.pid!), wall1 = Date.now();
-    const cpuPct = ((cpu1 - cpu0) / clk) / ((wall1 - wall0) / 1000) * 100;
+    const cpuProc = ((cpu1 - cpu0) / clk) / ((wall1 - wall0) / 1000) * 100;
+    const cpuPct = Number.isFinite(cpuProc) ? cpuProc : cpuH.slice(1).reduce((a, b) => a + b, 0) / Math.max(1, cpuH.length - 1);
+    const room = lastH?.tick?.[0] ?? null; // 최근 60초 분포 (서버 TickStats)
+    const netSec = lastH && net0 ? (Date.now() - net0.t) / 1000 : 0;
     for (const b of bots) b.stopWander();
 
     const intervals = bots.flatMap(b => b.stats.snapIntervals);
@@ -97,7 +104,9 @@ async function main() {
     const res = {
       note: '가상 클라이언트(Node 봇) 결과', mode: CLUSTER ? '전원 대전 밀집' : '10개 지역 분산',
       bots: N, moveSec: MOVE_SEC,
-      tickMs: summarize(tick), rssMB: summarize(rss), serverCpuPct: Math.round(cpuPct * 10) / 10,
+      tickMs: summarize(tick), rssMB: summarize(rss), heapMB: summarize(heap), serverCpuPct: Math.round(cpuPct * 10) / 10,
+      serverTick60s: room ? { workMs: room.tickMs, gapMs: room.tickGapMs, hz: room.hz, snapGapMs: room.snapGapMs } : null,
+      netKBps: netSec ? { out: Math.round((lastH.net.out - net0.out) / 1024 / netSec * 10) / 10, in: Math.round((lastH.net.in - net0.in) / 1024 / netSec * 10) / 10 } : null,
       snapIntervalMs: summarize(intervals),
       snapsPerBot: { min: Math.min(...snapsPer), max: Math.max(...snapsPer), expected: expectedSnaps },
       ackDelayMs: summarize(ackDelay), wsPingRttMs: summarize(rtt),

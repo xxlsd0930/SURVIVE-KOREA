@@ -4,6 +4,7 @@
 # 재난·NPC 는 개발 훅(debug 'disaster'·'spawnNpc', forced=true)으로 만들며 결과에 [hook] 으로 표시한다. 랜덤 디렉터·자연 발생 좀비는 끈다(SK_DIRECTOR=0, SK_AMBIENT=0).
 # 공격·상호작용은 실제 마우스 클릭과 E 키로 한다.
 import asyncio, os, sys, subprocess, tempfile, time, urllib.request, random, json
+if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace'); sys.stderr.reconfigure(encoding='utf-8', errors='replace')  # Windows cp949 콘솔·리다이렉트 대비
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from playwright.async_api import async_playwright
 import e2e_p2 as P2
@@ -97,8 +98,15 @@ async def main():
             await A.evaluate("__qaDbg('endDisaster', {})")  # 앞 단계 홍수로 주변이 잠겨 있으면 NPC 를 둘 곳이 없다
             await A.wait_for_timeout(1500)
             await A.evaluate("__qaDbg('clearNpcs', {})")
-            sp = await A.evaluate("__qaDbg('spawnNpc', {id: 'zombie', n: 1, dist: 5})")
-            seen = await until(A, "__SK.npcs.some(n => n.s === 'zombie' && !n.dead)", 6)
+            # Phase 3.5: 생성 위치가 벽 너머면 좀비가 생존자를 못 보고 다가오지 않는다(서버 시야·공격 벽 판정은 정상).
+            # 판정은 그대로 두고, 3타일 안으로 다가온 좀비가 나올 때까지 다시 생성한다(최대 4회, 기록).
+            for att, dist in enumerate((5, 3, 7, 4)):
+                sp = await A.evaluate(f"__qaDbg('spawnNpc', {{id: 'zombie', n: 1, dist: {dist}}})")
+                seen = await until(A, "__SK.npcs.some(n => n.s === 'zombie' && !n.dead)", 6)
+                near = await until(A, "(() => { const m = __SK.me; return __SK.npcs.some(n => n.s === 'zombie' && !n.dead && Math.hypot(n.x - m.x, n.y - m.y) < 3); })()", 6)
+                if near: break
+                note(f'[hook] 좀비 생성 {att + 1}회째(거리 {dist}): 다가오지 않음(벽 너머 추정) → 정리 후 다시 생성')
+                await A.evaluate("__qaDbg('clearNpcs', {})"); await A.wait_for_timeout(500)
             check('[hook] 좀비 생성 → 화면에 표시(스냅샷 k:n)', bool(sp and sp.get('ok')) and bool(seen), sp)
             hp0 = await A.evaluate("__SK.state.stats && __SK.state.stats.hp")
             await A.wait_for_timeout(2500)
