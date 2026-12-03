@@ -1,0 +1,20 @@
+{
+  "_note": "Phase 2.5 월드 생성 밸런스 (World). 서울 버려진 차량 잔해 배치 설정. 근거·비교 측정은 docs/PHASE2_BALANCE.md 10절.",
+  "seoulWrecks": {
+    "_note": "target=잔해 그룹(배치 지점) 목표 수, 그룹당 차량 carsPerGroup 대. 차량 1대 = 충돌 타일 2x4 + 렌더 오브젝트 1개. laneMin=잔해 옆에 남겨야 하는 연속 도로 폭(타일) — 승용차 차폭 1.9타일.",
+    "target": 500,
+    "maxAttempts": 120000,
+    "radiusMul": 1.35,
+    "coreRadius": 0.55,
+    "coreProb": 0.9,
+    "midProb": 0.45,
+    "outerProb": 0.12,
+    "accidentChance": 0.3,
+    "accidentCoreChance": 0.55,
+    "carsPerGroup": [1, 2],
+    "accidentCars": [2, 4],
+    "laneMin": 3,
+    "neighborCityMul": 1.0,
+    "checkpoints": { "enabled": true, "radiusMul": 0.72, "carsPerSide": 2 }
+  }
+}

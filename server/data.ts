@@ -62,6 +62,18 @@ export const VEHICLE_SPAWN: Record<string, Record<string, number>> = vehJson.spa
 export const NPCS: Record<string, NpcDef> = Object.fromEntries(load('npcs.json').npcs.map((n: NpcDef) => [n.id, n]));
 export const DISASTERS: Record<string, DisasterDef> = Object.fromEntries(load('disasters.json').disasters.map((d: DisasterDef) => [d.id, d]));
 export const GEO: GeoData = load('geo.json');
+/** Phase 2.5: 월드 생성 밸런스 (서울 잔해 등). 파일이 없으면 기본값 */
+export interface WorldGenConfig {
+  seoulWrecks: {
+    target: number; maxAttempts: number; radiusMul: number; coreRadius: number; coreProb: number; midProb: number; outerProb: number;
+    accidentChance: number; accidentCoreChance: number; carsPerGroup: [number, number]; accidentCars: [number, number]; laneMin: number; neighborCityMul: number;
+    checkpoints: { enabled: boolean; radiusMul: number; carsPerSide: number };
+  };
+}
+export const WORLDGEN: WorldGenConfig = (() => {
+  const dflt: WorldGenConfig = { seoulWrecks: { target: 500, maxAttempts: 120000, radiusMul: 1.35, coreRadius: 0.55, coreProb: 0.9, midProb: 0.45, outerProb: 0.12, accidentChance: 0.3, accidentCoreChance: 0.55, carsPerGroup: [1, 2], accidentCars: [2, 4], laneMin: 3, neighborCityMul: 1, checkpoints: { enabled: true, radiusMul: 0.72, carsPerSide: 2 } } };
+  try { const j = load('worldgen.json'); return { seoulWrecks: { ...dflt.seoulWrecks, ...(j.seoulWrecks || {}) } }; } catch { return dflt; }
+})();
 
 // 데이터 무결성 검사 (잘못된 참조를 조기에 발견)
 export function validateData(): string[] {

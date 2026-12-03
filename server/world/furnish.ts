@@ -278,6 +278,11 @@ export function placePumps(tiles: Uint8Array, reserved: Uint8Array, rng: Rng, b:
     if (!inb(xx, yy)) continue;
     if (xx >= b.x - 1 && yy >= b.y - 1 && xx <= b.x + b.w && yy <= b.y + b.h) continue; // 건물·여백 제외
     if (tiles[idx(xx, yy)] !== T.CONCRETE) continue;
+    // [Phase 2.5 수정] 다른 건물의 여백(reserved)이나 문 앞에는 놓지 않는다 — 주유기가 이웃 집 문을 막던 버그
+    if (reserved[idx(xx, yy)]) continue;
+    let nearDoor = false;
+    for (let dy = -2; dy <= 2 && !nearDoor; dy++) for (let dx = -2; dx <= 2; dx++) if (tiles[idx(xx + dx, yy + dy)] === T.DOOR) { nearDoor = true; break; }
+    if (nearDoor) continue;
     // 주변 3x3 전부 통행 가능 + 근처(3칸)에 도로
     let ok = true;
     for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) { const t = tiles[idx(xx + dx, yy + dy)]; if (!TILES[t].drive || t === T.F_PUMP) { ok = false; break; } }

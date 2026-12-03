@@ -4,17 +4,20 @@
 // 모든 길이는 기준 해상도(960x1664) 단위로 적고 S(=MAP_SCALE)를 곱해 쓴다.
 import { T, TILES, isRoadLike } from '../../shared/tiles';
 import { WORLD_W as W, WORLD_H as H, MAP_SCALE as S, lonToX, latToY } from '../../shared/constants';
-import { REGIONS, GEO, BUILDINGS, CITY_MIX, REQUIRED_BUILDINGS, RegionDef, VEHICLES } from '../data';
+import { REGIONS, GEO, BUILDINGS, CITY_MIX, REQUIRED_BUILDINGS, RegionDef, VEHICLES, WORLDGEN } from '../data';
 
 const VEHICLE_LEN: Record<string, number> = Object.fromEntries(Object.values(VEHICLES).map(v => [v.id, v.len]));
 import { mulberry32, Noise, rint, weighted, Rng } from '../util';
 import { ROOT_DIR } from '../data';
 import { RealBase, PROV, realMapDir, loadRealBase } from './realBase';
 import { furnishBuilding, placePumps } from './furnish';
+import { localReach, canSearchFrom, reachableContainers, regionReach, REQUIRED_KINDS, FALLBACK_TYPES, facilityKindsOf } from './access';
 
 export interface Building { id: number; type: string; x: number; y: number; w: number; h: number; region: string | null; door: [number, number] }
 /** 파밍 컨테이너 스폰. id = 배열 인덱스(시드 고정), furn = 놓인 가구 타일 ID (Phase 2 계약 P2-3) */
-export interface ContainerSpawn { id: number; x: number; y: number; btype: string; region: string | null; building: number; furn: number }
+export interface ContainerSpawn { id: number; x: number; y: number; btype: string; region: string | null; building: number; furn: number;
+  /** Phase 2.5: 지역 특산품 보장 컨테이너 (첫 조사 시 특산품 1개 이상 확정) */
+  specialty?: boolean }
 export interface VehicleSpawn { x: number; y: number; type: string; angle: number }
 export interface NpcSpawn { x: number; y: number; npc: string; region: string | null }
 export interface RegionPlace { def: RegionDef; cx: number; cy: number; r: number; spawnPts: [number, number][] }
@@ -26,7 +29,17 @@ export interface MapGen {
   provenance?: Uint8Array;
   source: 'procedural' | 'real';
   /** 생성 통계 (검증·문서용) */
-  stats?: { seoulWrecks: { clusters: number; wrecks: number; rejected: number; baseOk: boolean; corridors?: number; ringTiles?: number; ringR?: number } };
+  stats?: {
+    seoulWrecks: { clusters: number; wrecks: number; rejected: number; baseOk: boolean; corridors?: number; ringTiles?: number; ringR?: number; tiles?: number; target?: number; ringCars?: number };
+    /** Phase 2.5: 필수 시설 보충·검증 로그 */
+    facilities?: string[];
+    /** Phase 2.5: 최종 접근성 검사 (출생점 도보 BFS + 조사 거리·벽 판정) */
+    access?: { containers: number; unreachable: number; relocated: number; missing: string[] };
+    /** 차량 스폰 중 다른 차량과 겹쳐 거부된 수 */
+    vehicleOverlapRejected?: number;
+  };
+  /** Phase 2.5: 버려진 차량 잔해 오브젝트 (충돌은 WRECK 타일, 렌더링은 오브젝트 1개). [x, y, w, h] 타일 사각형 + 방향(0 가로, 1 세로) */
+  wrecks?: { x: number; y: number; w: number; h: number; dir: 0 | 1 }[];
 }
 
 const idx = (x: number, y: number) => y * W + x;
@@ -41,7 +54,8 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
   if (opts.real === undefined) { const d = realMapDir(ROOT_DIR); if (d) real = loadRealBase(d); }
   const prog = (m: string) => { if (onProgress) onProgress(m); };
   prog('해안선');
-  const rng = mulberry32(seed);
+  // 필수 시설 보충 단계에서는 별도 난수열로 바꿔 끼운다(보충이 없을 때 기존 지도와 동일하게 유지)
+  let rng: Rng = mulberry32(seed);
   const nz = new Noise(seed ^ 0x9e3779b9);
   const nz2 = new Noise(seed * 7 + 13);
   const tiles = new Uint8Array(W * H);
@@ -220,6 +234,7 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
   const vehicles: VehicleSpawn[] = [];
   const npcs: NpcSpawn[] = [];
   const ports: { x: number; y: number; region: string }[] = [];
+  const bConts = new Map<number, number[]>(); // 건물 id → 컨테이너 id 목록
 
   const regionOf = (x: number, y: number): string | null => {
     let best: string | null = null, bd = 1e9;
@@ -258,7 +273,9 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
     const nC = def ? rint(rng, def.containers[0], def.containers[1]) : 1;
     // Phase 2: 시설별 가구 배치 → 컨테이너는 가구 위에 놓인다 (furnish.ts)
     const items = furnishBuilding(tiles, rng, type, b, floor, nC);
-    for (const it of items) if (it.box) containers.push({ id: containers.length, x: it.x + 0.5, y: it.y + 0.5, btype: type, region, building: id, furn: it.furn });
+    const cl: number[] = [];
+    for (const it of items) if (it.box) { cl.push(containers.length); containers.push({ id: containers.length, x: it.x + 0.5, y: it.y + 0.5, btype: type, region, building: id, furn: it.furn }); }
+    bConts.set(id, cl);
     if (type === 'gas') placePumps(tiles, reserved, rng, b, S);
     return b;
   };
@@ -290,12 +307,14 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
         const tx = dx0 + ox * k, ty = dy0 + oy * k;
         if (!inb(tx, ty)) break;
         const t = tiles[idx(tx, ty)];
+        // [Phase 2.5 수정] 울타리·벽·물 너머의 도로를 보고 문을 내던 버그 — 걸을 수 없는 칸에서 탐색을 멈춘다
+        if (!TILES[t].walk) { if (k === 1) score = -1; break; }
         if (isRoadLike(t)) { score = 10 - k; break; }
         if (t === T.CONCRETE) score = Math.max(score, 2);
       }
       // 카메라(남·동쪽)를 향한 문 선호 → 아이소메트릭에서 입구가 잘 보인다
       if (oy === 1 || ox === 1) score += 0.5;
-      if (score > 0 || !needRoad) cands.push([dx0, dy0, score + rng()]);
+      if (score > 0 || (!needRoad && score >= 0)) cands.push([dx0, dy0, score + rng()]);
     }
     if (!cands.length) return null;
     cands.sort((a, b) => b[2] - a[2]);
@@ -604,10 +623,58 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
     tryPlace('farmhouse', x, y, s(2), regionOf(x, y), 3);
   }
 
+
+  // ---------- 13.4 필수 시설 보장 (Phase 2.5-A) ----------
+  // 출생 지역마다 식량·시장/마트·의료·장비·주유 시설이 "걸어서 조사 가능한 컨테이너"와 함께 있어야 한다.
+  // 기존 배치에서 빠진 것만 별도 난수열로 보충한다(빠진 것이 없으면 지도는 이전과 같다).
+  prog('필수 시설 검증');
+  const facLog: string[] = [];
+  const mainRng = rng;
+  rng = mulberry32((seed ^ 0x2545f491) >>> 0);
+  /** 건물 주변에서 걸어 들어가 조사할 수 있는 컨테이너가 하나라도 있는가 */
+  const bOk = (b: Building) => {
+    const cl = bConts.get(b.id);
+    if (!cl || !cl.length) return false;
+    const reached = localReach(tiles, b);
+    return cl.some(ci => canSearchFrom(tiles, reached, containers[ci].x, containers[ci].y));
+  };
+  const placeFallback = (type: string, rg: RegionPlace): Building | null => {
+    const lots = cityLots.get(rg.def.id);
+    if (lots) {
+      const byC = [...lots].sort((a, b) => Math.hypot(a[0] - rg.cx, a[1] - rg.cy) - Math.hypot(b[0] - rg.cx, b[1] - rg.cy));
+      for (const L of byC) { const b = placeInLot(type, L[0], L[1], L[2], L[3], rg.def.id); if (b && bOk(b)) return b; }
+    }
+    // 필지가 없거나(부산 등) 다 찼으면 도시 안 빈터에, 크기를 단계적으로 줄여서라도(소형 시장·마트)
+    for (const [shrink, rad, road] of [[1, 0.9, true], [0.8, 0.95, true], [0.65, 1.1, true], [0.5, 1.25, true], [0.5, 1.5, true], [0.5, 1.5, false], [0.4, 1.8, false]] as const) {
+      // 마지막 두 단계: 문 앞 도로 조건 대신 "건물 밖에서 걸어 들어와 조사 가능"(bOk)만 요구하고, 최종 검증에서 출생점 도보 연결을 다시 확인한다
+      const b = tryPlace(type, rg.cx, rg.cy, rg.r * rad, rg.def.id, road ? 160 : 400, road, shrink);
+      if (b && bOk(b)) return b;
+    }
+    return null;
+  };
+  const hasKind = (rid: string, kind: string) => buildings.some(b => b.region === rid && facilityKindsOf(b.type).includes(kind as never) && bOk(b));
+  const reqTypes = [...new Set(REQUIRED_BUILDINGS)];
+  for (const rg of regions) {
+    const rid = rg.def.id;
+    for (const type of reqTypes) {
+      if (buildings.some(b => b.region === rid && b.type === type && bOk(b))) continue;
+      const b = placeFallback(type, rg);
+      facLog.push(`${rg.def.name}: ${BUILDINGS[type]?.label ?? type} ${b ? `보충(${b.w}x${b.h} #${b.id})` : '보충 실패'}`);
+    }
+    for (const kind of REQUIRED_KINDS) {
+      if (hasKind(rid, kind)) continue;
+      let b: Building | null = null;
+      for (const type of FALLBACK_TYPES[kind]) if (!b) b = placeFallback(type, rg);
+      facLog.push(`${rg.def.name}: ${kind} 시설 ${b ? `대체 보충(${b.type} #${b.id})` : '확보 실패'}`);
+    }
+  }
+  rng = mainRng;
+
   // ---------- 13.5 서울 도심 버려진 차량 (WRECK) ----------
   // 외곽 → 통제센터로 갈수록 밀도가 높다. 도보는 항상 통과 가능(WRECK 은 느리게 걸을 수 있음),
   // 차량은 외곽에서 통제센터 게이트 앞까지 최소 한 경로가 남도록 덩어리마다 BFS 로 확인한다.
   const seoulRg = regionById.get('seoul')!;
+  const wreckObjs: { x: number; y: number; w: number; h: number; dir: 0 | 1 }[] = [];
   const wreckStats = placeSeoulWrecks(seoulRg);
 
   // ---------- 14. 차량 스폰 ----------
@@ -626,12 +693,16 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
     const base = hx >= hy ? 0 : Math.PI / 2;
     return base + (rng() < 0.5 ? 0 : Math.PI) + (rng() - 0.5) * 0.25;
   };
+  let vehOverlapRejected = 0;
   const pushVehicle = (x: number, y: number, type: string, ang?: number) => {
     // 서울 도심(0.55r) 안에는 어느 지역 스폰이든 운전 가능한 차량을 두지 않는다
     if (Math.hypot(x - seoulRg.cx, y - seoulRg.cy) < seoulRg.r * 0.55) return false;
     const a = ang ?? roadAngle(x, y);
     const len = (VEHICLE_LEN[type] ?? 2) * S;
     if (!carFits(x + 0.5, y + 0.5, a, len)) return false;
+    // Phase 2.5: 차량끼리 겹치거나 붙어서 생성되지 않게 (차체 길이 + 여유 1.5타일)
+    const minD = Math.max(len, 2.2 * S) + 1.5;
+    if (vehicles.some(v => Math.abs(v.x - x - 0.5) < minD && Math.abs(v.y - y - 0.5) < minD && Math.hypot(v.x - x - 0.5, v.y - y - 0.5) < minD)) { vehOverlapRejected++; return false; }
     vehicles.push({ x: x + 0.5, y: y + 0.5, type, angle: a });
     return true;
   };
@@ -688,26 +759,79 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
     }
   }
 
+
+  // ---------- 17. 최종 접근성 검증 (Phase 2.5-A) ----------
+  // 출생점에서의 도보 BFS + 서버 조사 조건(거리 2.2·벽 차단)으로 모든 컨테이너를 검사한다.
+  // 닿지 않는 컨테이너는 같은 건물 안 닿는 자리로 옮기고(ID 유지), 지역 특산품 보장 컨테이너를 지정한다.
+  prog('접근성 검증');
+  const tmp = { tiles, buildings, containers, regions } as unknown as MapGen;
+  let reach = reachableContainers(tmp);
+  let relocated = 0, extraDoors = 0;
+  // 1) 건물 자체가 출생점 도보망과 끊겼으면(문 앞이 고립된 조각 등) 바깥이 연결된 벽에 출입문을 하나 더 낸다
+  for (const bid of new Set(reach.bad.map(ci => containers[ci].building))) {
+    const b = buildings[bid];
+    const outer = regionReach(tmp, b.region) ?? localReach(tiles, b, 24);
+    if (addDoor(b, outer)) extraDoors++;
+  }
+  if (extraDoors) reach = reachableContainers(tmp);
+  // 2) 건물 안에서 가구에 갇힌 컨테이너는 닿는 자리로 옮긴다(ID 유지)
+  for (const ci of reach.bad) if (relocateContainer(containers[ci])) relocated++;
+  if (relocated) reach = reachableContainers(tmp);
+  if (extraDoors) facLog.push(`출입문 보충 ${extraDoors}곳 (문 앞이 도보망과 끊긴 건물)`);
+  const missing: string[] = [];
+  for (const rg of regions) {
+    const rid = rg.def.id;
+    const okB = new Set(containers.filter(c => c.region === rid && reach.ok.has(c.id)).map(c => c.building));
+    for (const kind of REQUIRED_KINDS) if (!buildings.some(b => b.region === rid && okB.has(b.id) && facilityKindsOf(b.type).includes(kind))) missing.push(`${rg.def.name}:${kind}`);
+    if (!rg.def.specialty) continue;
+    // 특산품 보장: 지역 소속 시장(우선)·마트 중 도심에 가까운 곳의, 출생점에서 걸어서 조사 가능한 컨테이너 1개 (판매대 우선)
+    const cands = buildings.filter(b => b.region === rid && (b.type === 'market' || b.type === 'mart') && okB.has(b.id))
+      .sort((a, b) => (a.type === 'market' ? 0 : 1) - (b.type === 'market' ? 0 : 1) || Math.hypot(a.x - rg.cx, a.y - rg.cy) - Math.hypot(b.x - rg.cx, b.y - rg.cy));
+    let marked = false;
+    for (const b of cands) {
+      const cs = (bConts.get(b.id) || []).map(ci => containers[ci]).filter(c => reach.ok.has(c.id)).sort((a, c) => (a.furn === T.F_STALL ? 0 : 1) - (c.furn === T.F_STALL ? 0 : 1));
+      if (!cs.length) continue;
+      cs[0].specialty = true; marked = true;
+      facLog.push(`${rg.def.name}: 특산품 보장 컨테이너 #${cs[0].id} (${BUILDINGS[b.type]?.label ?? b.type} #${b.id}, (${Math.floor(cs[0].x)},${Math.floor(cs[0].y)}))`);
+      break;
+    }
+    if (!marked) missing.push(`${rg.def.name}:specialty`);
+  }
+  if (missing.length) facLog.push(`최종 검증 부족: ${missing.join(', ')}`);
+  if (reach.bad.length) facLog.push(`접근 불가 컨테이너 ${reach.bad.length}개 (이동 ${relocated}개)`);
+  if (process.env.WDBG || missing.length) for (const l of facLog) console.log(`[gen ${seed}] ${l}`);
+
   let provenance: Uint8Array | undefined;
   if (real) {
     provenance = Uint8Array.from(real.prov);
     for (let i = 0; i < W * H; i++) if (tiles[i] !== real.tiles[i]) provenance[i] |= PROV.GENERATED;
   }
-  return { seed, tiles, buildings, containers, vehicles, npcs, regions, towns, control: { x: ctlX + 0.5, y: ctlY + 0.5 }, ports, coastDist: waterDist, genMs: Date.now() - t0, provenance, source: real ? 'real' : 'procedural', stats: { seoulWrecks: wreckStats } };
+  return { seed, tiles, buildings, containers, vehicles, npcs, regions, towns, control: { x: ctlX + 0.5, y: ctlY + 0.5 }, ports, coastDist: waterDist, genMs: Date.now() - t0, provenance, source: real ? 'real' : 'procedural', stats: { seoulWrecks: wreckStats, facilities: facLog, vehicleOverlapRejected: vehOverlapRejected, access: { containers: containers.length, unreachable: reach.bad.length - relocated, relocated, missing } }, wrecks: wreckObjs };
 
   // ================= helpers =================
+  /**
+   * 서울 버려진 차량 잔해 (Phase 2.5 재설계, 설정: data/worldgen.json seoulWrecks).
+   * - 차량 1대 = 충돌 타일(WRECK, 2x4) + 렌더 오브젝트 1개(wreckObjs). 클라이언트는 타일이 아니라 오브젝트를 그린다.
+   * - 도로를 가로막지 않는다: 도로 가장자리(반은 인도)에 세로로 주차된 형태, 사고 구역은 양쪽에 엇갈려 놓아 지그재그로 지나가게.
+   *   잔해 옆에는 항상 laneMin 타일 이상의 연속 도로가 남는다(승용차 차폭 1.9타일).
+   * - 외곽 검문선: 원형 차단 띠 대신 링과 만나는 도로마다 지그재그 잔해(감속 구간).
+   * - 밀도: 도심(coreRadius) > 중간 > 외곽. 인접 도시(남양주·성남 등) 반경 안은 제외.
+   * - 마지막에 외곽 → 통제센터 게이트 차량 BFS 로 확인하고, 끊기면 나중에 놓은 잔해부터 되돌린다.
+   */
   function placeSeoulWrecks(rg: RegionPlace) {
-    const R = Math.round(rg.r * 1.35);
+    const C = WORLDGEN.seoulWrecks;
+    const target = Number(process.env.SK_WRECK_TARGET) > 0 ? Number(process.env.SK_WRECK_TARGET) : C.target;
+    const R = Math.round(rg.r * C.radiusMul);
     const bx0 = Math.max(1, rg.cx - R), by0 = Math.max(1, rg.cy - R), bw = Math.min(W - 2, rg.cx + R) - bx0, bh = Math.min(H - 2, rg.cy + R) - by0;
-    // 차량 목표: 통제센터 네 게이트 바로 바깥
     const CW = s(52), CH = s(44);
     const gates: [number, number][] = [[ctlX, ctlY + (CH >> 1) + s(3)], [ctlX, ctlY - (CH >> 1) - s(3)], [ctlX - (CW >> 1) - s(3), ctlY], [ctlX + (CW >> 1) + s(3), ctlY]];
     const isTarget = (x: number, y: number) => gates.some(([gx, gy]) => Math.abs(x - gx) <= s(3) && Math.abs(y - gy) <= s(3));
     const lid = (x: number, y: number) => (y - by0) * bw + (x - bx0);
     const seen = new Uint8Array(bw * bh);
     const q = new Int32Array(bw * bh);
-    /** 외곽 경계(반경 R 근처)의 도로에서 출발해 게이트 앞에 차량으로 도달 가능한가 */
-    const driveOk = (): boolean => {
+    const drv = (x: number, y: number) => TILES[tiles[idx(x, y)]].drive;
+    /** 외곽 경계(반경 R 근처)의 도로에서 출발해 게이트마다 차량(5칸 십자 여유)으로 도달 가능한 게이트 수 */
+    const gatesReached = (): number => {
       seen.fill(0);
       let qh = 0, qt = 0;
       for (let y = by0; y < by0 + bh; y++) for (let x = bx0; x < bx0 + bw; x++) {
@@ -717,170 +841,191 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
         if (t !== T.ROAD && t !== T.HIGHWAY && t !== T.BRIDGE) continue;
         seen[lid(x, y)] = 1; q[qt++] = lid(x, y);
       }
+      const hit = new Set<number>();
       while (qh < qt) {
         const c = q[qh++];
         const x = (c % bw) + bx0, y = ((c / bw) | 0) + by0;
-        if (isTarget(x, y)) return true;
+        gates.forEach(([gx, gy], gi) => { if (Math.abs(x - gx) <= s(3) && Math.abs(y - gy) <= s(3)) hit.add(gi); });
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
           const nx = x + dx, ny = y + dy;
-          if (nx < bx0 || ny < by0 || nx >= bx0 + bw || ny >= by0 + bh) continue;
+          if (nx < bx0 + 1 || ny < by0 + 1 || nx >= bx0 + bw - 1 || ny >= by0 + bh - 1) continue;
           const k = lid(nx, ny);
           if (seen[k]) continue;
-          // 차체 폭(2타일)을 고려: 옆 칸 중 하나도 통행 가능해야 지나갈 수 있다
-          // 차체 폭(약 2타일)+여유: 상하좌우 4칸이 모두 통행 가능해야 지나갈 수 있다고 본다
-          if (!TILES[tiles[idx(nx, ny)]].drive) continue;
-          if (!TILES[tiles[idx(nx + 1, ny)]].drive || !TILES[tiles[idx(nx - 1, ny)]].drive || !TILES[tiles[idx(nx, ny + 1)]].drive || !TILES[tiles[idx(nx, ny - 1)]].drive) continue;
+          if (!drv(nx, ny) || !drv(nx + 1, ny) || !drv(nx - 1, ny) || !drv(nx, ny + 1) || !drv(nx, ny - 1)) continue;
           seen[k] = 1; q[qt++] = k;
         }
       }
-      return false;
+      return hit.size;
     };
-    const baseOk = driveOk();
-    let clusters = 0, wrecks = 0, rejected = 0;
-    if (!baseOk) return { clusters, wrecks, rejected, baseOk, corridors: 0, ringTiles: 0, ringR: 0 };
-    // ---- 서울 외곽 차단선: 버려진 차량이 둥글게 쌓인 띠. 차량은 검문 통로(남남동·서·북북서) 세 곳으로만 진입 ----
-    // 도보는 WRECK 위를 느리게 지나갈 수 있으므로 걸어서는 어디로든 들어갈 수 있다.
-    // 통제센터 울타리 전체를 감싸는 반경으로 잡는다 (게이트로 가는 지름길 방지)
-    const CWh = (s(52) >> 1) + s(6), CHh = (s(44) >> 1) + s(6);
-    let ringR = 0;
-    for (const [dx, dy] of [[-CWh, -CHh], [CWh, -CHh], [-CWh, CHh], [CWh, CHh]]) ringR = Math.max(ringR, Math.hypot(ctlX + dx - rg.cx, ctlY + dy - rg.cy));
-    ringR = Math.max(ringR + s(2), R * 0.72);
-    const openings = [85, 200, 285].map(d => (d * Math.PI) / 180); // 화면 기준: 0°=동, 90°=남
-    const openHalf = s(5) / ringR; // 통로 반폭(라디안)
-    let ringTiles = 0;
-    for (let y = Math.floor(rg.cy - ringR - 3); y <= rg.cy + ringR + 3; y++) for (let x = Math.floor(rg.cx - ringR - 3); x <= rg.cx + ringR + 3; x++) {
-      if (!inb(x, y)) continue;
-      const d = Math.hypot(x - rg.cx, y - rg.cy);
-      if (Math.abs(d - ringR) > 1.6) continue;
-      const ang = Math.atan2(y - rg.cy, x - rg.cx);
-      if (openings.some(o => Math.abs(Math.atan2(Math.sin(ang - o), Math.cos(ang - o))) < openHalf)) continue;
-      const t = tiles[idx(x, y)];
-      if (!TILES[t].drive) continue;
-      tiles[idx(x, y)] = t === T.BRIDGE ? T.RUBBLE : T.WRECK;
-      ringTiles++;
-    }
-    // ---- 진입 회랑: 동·남·서·북 외곽 도로마다 게이트까지 차량 경로 1개를 남긴다 ----
-    // 회랑은 일부러 구불구불하게(잔해 사이를 누비는 우회로) 골라 서울 도심 운전이 느리고 어렵게 만든다.
-    // 회랑 밖 도심 도로는 잔해로 촘촘히 막아 지름길을 없앤다 → "서울은 도보가 유리"(지시서 12·13절)
-    const protect = new Uint8Array(bw * bh);
-    const fat = (x: number, y: number) => TILES[tiles[idx(x, y)]].drive && TILES[tiles[idx(x + 1, y)]].drive && TILES[tiles[idx(x - 1, y)]].drive && TILES[tiles[idx(x, y + 1)]].drive && TILES[tiles[idx(x, y - 1)]].drive;
-    /** 회랑용: 반경 2타일 안이 전부 차량 통행 가능 (차체가 교차로에서 돌 수 있는 폭) */
-    const wide = (x: number, y: number) => { for (let yy = y - 2; yy <= y + 2; yy++) for (let xx = x - 2; xx <= x + 2; xx++) if (!TILES[tiles[idx(xx, yy)]].drive) return false; return true; };
-    const sectors: number[][] = [[], [], [], []];
-    for (let y = by0; y < by0 + bh; y++) for (let x = bx0; x < bx0 + bw; x++) {
-      const d = Math.hypot(x - rg.cx, y - rg.cy);
-      if (d < R - 3 || d > R) continue;
-      const t = tiles[idx(x, y)];
-      if (t !== T.ROAD && t !== T.HIGHWAY && t !== T.BRIDGE) continue;
-      if (!wide(x, y)) continue;
-      const ang = Math.atan2(y - rg.cy, x - rg.cx);
-      const sec = ((Math.round(ang / (Math.PI / 2)) % 4) + 4) % 4; // 0 동, 1 남, 2 서, 3 북
-      sectors[sec].push(lid(x, y));
-    }
-    const dist = new Float64Array(bw * bh), prevA = new Int32Array(bw * bh); // Float32 는 힙 비교 시 반올림으로 노드를 건너뛴다
-    /** 시작 셀들 → isGoal 까지 최소 비용 경로(셀 배열). 도심은 노이즈 비용으로 구불구불 */
-    const route = (starts: number[], isGoal: (x: number, y: number) => boolean): number[] | null => {
-      dist.fill(Infinity); prevA.fill(-1);
-      const heap: [number, number][] = [];
-      const push = (k: number, dv: number) => { heap.push([dv, k]); let i = heap.length - 1; while (i > 0) { const pi = (i - 1) >> 1; if (heap[pi][0] <= heap[i][0]) break; [heap[pi], heap[i]] = [heap[i], heap[pi]]; i = pi; } };
-      const pop = () => { const top = heap[0]; const last = heap.pop()!; if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r2 = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r2 < heap.length && heap[r2][0] < heap[m][0]) m = r2; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
-      for (const k of starts) { dist[k] = 0; push(k, 0); }
-      while (heap.length) {
-        const [dv, c] = pop();
-        if (dv > dist[c]) continue;
-        const x = (c % bw) + bx0, y = ((c / bw) | 0) + by0;
-        if (isGoal(x, y)) { const out: number[] = []; for (let k = c; k >= 0; k = prevA[k]) out.push(k); return out.reverse(); }
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const nx = x + dx, ny = y + dy;
-          if (nx < bx0 + 2 || ny < by0 + 2 || nx >= bx0 + bw - 2 || ny >= by0 + bh - 2) continue;
-          if (!fat(nx, ny)) continue;
-          const k = lid(nx, ny);
-          const dd = Math.hypot(nx - rg.cx, ny - rg.cy) / R;
-          // 넓은 칸(5x5 통행 가능)을 선호 — 교량(폭 4)처럼 좁은 곳은 필요할 때만
-          const cost = (dd < 0.75 ? 1 + nz2.noise(nx / 9 + 300, ny / 9 + 300) * 5 : 1) * (wide(nx, ny) ? 1 : 3);
-          const nd = dv + cost;
-          if (nd < dist[k]) { dist[k] = nd; prevA[k] = c; push(k, nd); }
-        }
-      }
-      return null;
-    };
-    let corridors = 0;
-    const PW = S + 1; // 회랑 보호 반폭 → 폭 7타일 (차체 길이 4타일이 교차로에서 회전 가능)
-    for (let sec = 0; sec < 4; sec++) {
-      const seeds = sectors[sec];
-      if (!seeds.length) continue;
-      // 진입 → 도심 순환 경유점(붕괴 도로를 피해 도는 우회) → 게이트.
-      // 동쪽(남양주·춘천·강릉 방면) 진입은 한강 교량 붕괴 설정으로 북쪽을 크게 돌아가게 경유점을 2개 둔다.
-      const entryAng = sec * (Math.PI / 2);
-      const turn = sec === 0 ? -1 : (rng() < 0.5 ? 1 : -1);
-      const wps = ([] as number[]).map(d => {
-        const wa = entryAng + turn * d;
-        return [rg.cx + Math.cos(wa) * R * 0.62, rg.cy + Math.sin(wa) * R * 0.62] as [number, number];
-      });
-      const legs: number[][] = [];
-      let from = seeds, ok = true;
-      for (const [wx, wy] of wps) {
-        const leg = route(from, (x, y) => Math.hypot(x - wx, y - wy) <= s(6));
-        if (process.env.WRECK_DEBUG) console.log('sector', sec, 'wp leg', leg?.length ?? null);
-        if (!leg) { ok = false; break; }
-        legs.push(leg); from = [leg[leg.length - 1]];
-      }
-      if (!ok) continue;
-      const last = route(from, isTarget);
-      if (!last) continue;
-      legs.push(last);
-      const leg1 = legs.flat(), leg2: number[] = [];
-      corridors++;
-      for (const c of [...leg1, ...leg2]) {
-        const x = (c % bw) + bx0, y = ((c / bw) | 0) + by0;
-        for (let yy = y - PW; yy <= y + PW; yy++) for (let xx = x - PW; xx <= x + PW; xx++) if (xx >= bx0 && yy >= by0 && xx < bx0 + bw && yy < by0 + bh) protect[lid(xx, yy)] = 1;
-      }
-    }
-    // 네 게이트 모두 회랑망에 연결 (어느 방향 게이트로 가도 차량 접근 가능)
-    for (const [gx, gy] of gates) {
-      const starts: number[] = [];
-      for (let k = 0; k < bw * bh; k++) if (protect[k]) { const x = (k % bw) + bx0, y = ((k / bw) | 0) + by0; if (Math.hypot(x - ctlX, y - ctlY) < s(50) && wide(x, y)) starts.push(k); } // 게이트끼리는 통제센터 주변에서만 연결(지름길 방지)
-      if (!starts.length) break;
-      const path = route(starts, (x, y) => Math.abs(x - gx) <= s(3) && Math.abs(y - gy) <= s(3));
-      if (!path) continue;
-      for (const c of path) {
-        const x = (c % bw) + bx0, y = ((c / bw) | 0) + by0;
-        for (let yy = y - PW; yy <= y + PW; yy++) for (let xx = x - PW; xx <= x + PW; xx++) if (xx >= bx0 && yy >= by0 && xx < bx0 + bw && yy < by0 + bh) protect[lid(xx, yy)] = 1;
-      }
-    }
-    // 잔해 배치: 회랑은 건드리지 않는다 (회랑이 연결을 보장하므로 덩어리마다 BFS 불필요)
+    const base = gatesReached();
+    void isTarget;
+    const stats = { clusters: 0, wrecks: 0, rejected: 0, baseOk: base > 0, corridors: 0, ringTiles: 0, ringR: 0, tiles: 0, target, ringCars: 0 };
+    if (!base) return stats;
+    const road = (x: number, y: number) => inb(x, y) && isRoadLike(tiles[idx(x, y)]);
+    const SIDE = new Set<number>([T.CONCRETE, T.GRASS, T.SAND, T.FARM, T.BURNT]);
+    const inBox = (x: number, y: number) => x >= bx0 + 2 && y >= by0 + 2 && x < bx0 + bw - 2 && y < by0 + bh - 2;
     const otherCities = regions.filter(o => o !== rg && Math.hypot(o.cx - rg.cx, o.cy - rg.cy) < R + o.r);
-    const target = 2600;
-    for (let a = 0; a < 120000 && clusters < target; a++) {
+    const blockedNear = (x: number, y: number) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const t = tiles[idx(x + dx, y + dy)]; if (t === T.DOOR || t === T.F_PUMP || t === T.BARRICADE) return true; } return false; };
+    const alongXAt = (x: number, y: number) => { let hx = 0, hy = 0; for (let k = -5; k <= 5; k++) { if (road(x + k, y)) hx++; if (road(x, y + k)) hy++; } return hx >= hy; };
+    /** (x,y)를 지나는 도로 단면 [a,b] (alongX 면 y 범위, 아니면 x 범위) */
+    const span = (x: number, y: number, alongX: boolean): [number, number] => {
+      let a = alongX ? y : x, b = a;
+      const at = (v: number) => (alongX ? road(x, v) : road(v, y));
+      for (let k = 0; k < 14 && at(a - 1); k++) a--;
+      for (let k = 0; k < 14 && at(b + 1); k++) b++;
+      return [a, b];
+    };
+    const placed: { cells: number[]; prev: number[]; obj: { x: number; y: number; w: number; h: number; dir: 0 | 1 } }[] = [];
+    /** 도로 위 한 점(x,y)에서 진행 방향 along 으로 4칸, 한쪽 가장자리(side -1/+1)에 차 1대 */
+    const tryCar = (x: number, y: number, alongX: boolean, side: number): boolean => {
+      if (!road(x, y)) return false;
+      const [a, b] = span(x, y, alongX);
+      const width = b - a + 1;
+      let c0: number;
+      // 가장자리 바깥 칸이 인도·풀밭이면 반은 인도에 걸쳐 세운다(도로는 1칸만 차지). 넓은 도로면 도로 위 가장자리에.
+      const outside = side < 0 ? a - 1 : b + 1;
+      const sideFree = (v: number) => { for (let k = -1; k <= 2; k++) { const xx = alongX ? x + k : v, yy = alongX ? v : y + k; if (!inb(xx, yy) || !SIDE.has(tiles[idx(xx, yy)]) || reserved[idx(xx, yy)]) return false; } return true; };
+      if (sideFree(outside)) c0 = side < 0 ? a - 1 : b; // [a-1,a] or [b,b+1]
+      else if (width >= C.laneMin + 2) c0 = side < 0 ? a : b - 1;
+      else return false;
+      const cells: number[] = [];
+      for (let k = -1; k <= 2; k++) for (let j = 0; j < 2; j++) {
+        const xx = alongX ? x + k : c0 + j, yy = alongX ? c0 + j : y + k;
+        if (!inb(xx, yy) || !inBox(xx, yy)) return false;
+        const t = tiles[idx(xx, yy)];
+        if (!(isRoadLike(t) || SIDE.has(t)) || t === T.WRECK || blockedNear(xx, yy)) return false;
+        if (reserved[idx(xx, yy)] && !isRoadLike(t)) return false;
+        cells.push(idx(xx, yy));
+      }
+      // 차선 검사: 차가 놓이는 각 줄에서 남는 연속 도로 폭 ≥ laneMin
+      const cellSet = new Set(cells);
+      for (let k = -1; k <= 2; k++) {
+        const px = alongX ? x + k : x, py = alongX ? y : y + k;
+        // 이 줄의 단면
+        let v0 = alongX ? py : px, v1 = v0;
+        const isR = (v: number) => { const xx = alongX ? px : v, yy = alongX ? v : py; return road(xx, yy); };
+        if (!isR(v0)) { // 줄 기준점이 도로가 아니면(교차로 끝 등) 가까운 도로 칸을 찾는다
+          let f = -1; for (let d = 1; d <= 3 && f < 0; d++) { if (isR(v0 - d)) f = v0 - d; else if (isR(v0 + d)) f = v0 + d; }
+          if (f < 0) return false; v0 = v1 = f;
+        }
+        for (let n = 0; n < 14 && isR(v0 - 1); n++) v0--;
+        for (let n = 0; n < 14 && isR(v1 + 1); n++) v1++;
+        let run = 0, best = 0;
+        for (let v = v0; v <= v1; v++) { const xx = alongX ? px : v, yy = alongX ? v : py; if (cellSet.has(idx(xx, yy))) { run = 0; continue; } run++; best = Math.max(best, run); }
+        if (best < C.laneMin) return false;
+      }
+      const prev = cells.map(i => tiles[i]);
+      for (const i of cells) tiles[i] = T.WRECK;
+      const xs = cells.map(i => i % W), ys = cells.map(i => (i / W) | 0);
+      const ox = Math.min(...xs), oy = Math.min(...ys);
+      placed.push({ cells, prev, obj: { x: ox, y: oy, w: Math.max(...xs) - ox + 1, h: Math.max(...ys) - oy + 1, dir: alongX ? 0 : 1 } });
+      return true;
+    };
+    /** 그룹: 같은 쪽 가장자리에 줄지어(일반) 또는 양쪽 엇갈려(사고 구역) */
+    const group = (x: number, y: number, n: number, zigzag: boolean): number => {
+      const alongX = alongXAt(x, y);
+      let side = rng() < 0.5 ? -1 : 1, made = 0;
+      for (let c = 0; c < n; c++) {
+        const off = zigzag ? c * 6 : c * 5;
+        const px = alongX ? x + off : x, py = alongX ? y : y + off;
+        if (tryCar(px, py, alongX, side)) made++;
+        if (zigzag) side = -side;
+      }
+      return made;
+    };
+    const avoidCity = (x: number, y: number) => otherCities.some(o => Math.hypot(x - o.cx, y - o.cy) < o.r * C.neighborCityMul);
+    // ---- 외곽 검문선: 링과 만나는 도로마다 지그재그 잔해 ----
+    if (C.checkpoints.enabled) {
+      const CWh = (s(52) >> 1) + s(6), CHh = (s(44) >> 1) + s(6);
+      let ringR = 0;
+      for (const [dx, dy] of [[-CWh, -CHh], [CWh, -CHh], [-CWh, CHh], [CWh, CHh]]) ringR = Math.max(ringR, Math.hypot(ctlX + dx - rg.cx, ctlY + dy - rg.cy));
+      ringR = Math.max(ringR + s(2), R * C.checkpoints.radiusMul);
+      stats.ringR = Math.round(ringR);
+      const done: [number, number][] = [];
+      const steps = Math.ceil(2 * Math.PI * ringR);
+      for (let k = 0; k < steps; k++) {
+        const ang = (k / steps) * Math.PI * 2;
+        const x = Math.round(rg.cx + Math.cos(ang) * ringR), y = Math.round(rg.cy + Math.sin(ang) * ringR);
+        if (!road(x, y) || avoidCity(x, y) || done.some(([px, py]) => Math.hypot(px - x, py - y) < 14)) continue;
+        done.push([x, y]);
+        const n = group(x, y, C.checkpoints.carsPerSide * 2, true);
+        stats.ringCars += n;
+      }
+    }
+    // ---- 일반 잔해 ----
+    for (let a = 0; a < C.maxAttempts && stats.clusters < target; a++) {
       const x = rint(rng, bx0 + 4, bx0 + bw - 5), y = rint(rng, by0 + 4, by0 + bh - 5);
       const d = Math.hypot(x - rg.cx, y - rg.cy) / R;
-      if (d > 1) continue;
-      const t0 = tiles[idx(x, y)];
-      if (t0 !== T.ROAD && t0 !== T.HIGHWAY && t0 !== T.BRIDGE && !(t0 === T.CONCRETE && d < 0.8)) continue;
-      if (reserved[idx(x, y)] || protect[lid(x, y)]) continue;
-      if (otherCities.some(o => Math.hypot(x - o.cx, y - o.cy) < o.r * 0.6)) continue; // 인접 도시(남양주·성남 등)는 서울 잔해 구역에서 제외
-      if (rng() > (d < 0.75 ? 0.97 : Math.pow(1 - d, 1.2) * 0.7 + 0.05)) continue; // 중심일수록 높은 확률
-      const along = (() => { let hx = 0, hy = 0; for (let k = -5; k <= 5; k++) { if (TILES[tiles[idx(x + k, y)]].drive) hx++; if (TILES[tiles[idx(x, y + k)]].drive) hy++; } return hx >= hy; })();
-      const n = rint(rng, 1, 3);
-      let placedAny = false;
-      for (let c = 0; c < n; c++) {
-        // 도로를 가로질러 막도록(도로 방향의 수직) 배치
-        const ox = x + (along ? rint(rng, -1, 1) : c * (2 * S + 1)), oy = y + (along ? c * (2 * S + 1) : rint(rng, -1, 1));
-        const lw = along ? S : 2 * S, lh = along ? 2 * S : S;
-        for (let yy = oy; yy < oy + lh; yy++) for (let xx = ox; xx < ox + lw; xx++) {
-          if (!inb(xx, yy) || xx < bx0 || yy < by0 || xx >= bx0 + bw || yy >= by0 + bh) continue;
-          const t = tiles[idx(xx, yy)];
-          if ((t !== T.ROAD && t !== T.HIGHWAY && t !== T.BRIDGE && t !== T.CONCRETE) || protect[lid(xx, yy)] || reserved[idx(xx, yy)]) continue;
-          tiles[idx(xx, yy)] = t === T.BRIDGE ? T.RUBBLE : T.WRECK; // 다리 위는 붕괴 잔해(도보 느림)
-          placedAny = true;
-        }
-        if (placedAny) wrecks++;
-      }
-      if (!placedAny) { rejected++; continue; }
-      clusters++;
+      if (d > 1 || !road(x, y)) continue;
+      if (avoidCity(x, y)) continue;
+      if (rng() > (d < C.coreRadius ? C.coreProb : d < 0.85 ? C.midProb : C.outerProb)) continue;
+      const acc = rng() < (d < C.coreRadius ? C.accidentCoreChance : C.accidentChance);
+      const n = acc ? rint(rng, C.accidentCars[0], C.accidentCars[1]) : rint(rng, C.carsPerGroup[0], C.carsPerGroup[1]);
+      const made = group(x, y, n, acc);
+      if (!made) { stats.rejected++; continue; }
+      stats.clusters++;
     }
-    const finalOk = driveOk();
-    return { clusters, wrecks, rejected, baseOk: baseOk && finalOk, corridors, ringTiles, ringR: Math.round(ringR) };
+    // ---- 연결성 확인: 처음 닿던 게이트 수가 줄면 나중에 놓은 잔해부터 되돌린다 ----
+    let undone = 0;
+    while (placed.length && gatesReached() < base) {
+      const n = Math.max(1, Math.ceil(placed.length * 0.05));
+      for (let i = 0; i < n && placed.length; i++) { const p = placed.pop()!; p.cells.forEach((ci, j) => { tiles[ci] = p.prev[j]; }); undone++; }
+    }
+    if (undone) facLog.push(`서울 잔해: 차량 경로 보장을 위해 ${undone}대 되돌림`);
+    for (const p of placed) { wreckObjs.push(p.obj); stats.tiles += p.cells.length; }
+    stats.wrecks = placed.length;
+    stats.corridors = gatesReached();
+    return stats;
+  }
+
+  /** 바깥(outer 도달 칸)과 안쪽 바닥을 잇는 벽 칸 하나를 출입문으로 바꾼다. 원래 문에서 가까운 곳 우선 */
+  function addDoor(b: Building, outer: (x: number, y: number) => boolean): boolean {
+    const cands: [number, number, number, number, number][] = [];
+    for (let xx = b.x + 1; xx < b.x + b.w - 1; xx++) { cands.push([xx, b.y, 0, -1, 0]); cands.push([xx, b.y + b.h - 1, 0, 1, 0]); }
+    for (let yy = b.y + 1; yy < b.y + b.h - 1; yy++) { cands.push([b.x, yy, -1, 0, 0]); cands.push([b.x + b.w - 1, yy, 1, 0, 0]); }
+    for (const c of cands) c[4] = Math.hypot(c[0] - b.door[0], c[1] - b.door[1]);
+    cands.sort((a, c) => a[4] - c[4]);
+    for (const [wx, wy, ox, oy] of cands) {
+      if (tiles[idx(wx, wy)] !== T.WALL) continue;
+      const inT = tiles[idx(wx - ox, wy - oy)];
+      if (inT !== T.FLOOR && inT !== T.CONTROL) continue;
+      if (!outer(wx + ox, wy + oy)) continue;
+      tiles[idx(wx, wy)] = T.DOOR;
+      const r = localReach(tiles, b);
+      const cl = (bConts.get(b.id) || []).map(ci => containers[ci]);
+      if (cl.some(c => canSearchFrom(tiles, r, c.x, c.y)) || !cl.length) return true;
+      tiles[idx(wx, wy)] = T.WALL;
+    }
+    return false;
+  }
+  /**
+   * 닿지 않는 컨테이너를 같은 건물 안, 건물 바깥에서 걸어 들어와 조사할 수 있는 벽가 바닥으로 옮긴다(ID 유지).
+   * 새 상자 가구 때문에 건물 안 다른 바닥·컨테이너가 끊기면 되돌린다.
+   */
+  function relocateContainer(c: ContainerSpawn): boolean {
+    const b = buildings[c.building];
+    if (!b) return false;
+    const floor = tiles[idx(b.door[0], b.door[1])] === T.DOOR ? (b.type === 'control' ? T.CONTROL : T.FLOOR) : T.FLOOR;
+    const reached0 = localReach(tiles, b);
+    const others = (bConts.get(b.id) || []).filter(ci => ci !== c.id).map(ci => containers[ci]);
+    const okOthers0 = others.filter(o => canSearchFrom(tiles, reached0, o.x, o.y));
+    let cnt0 = 0;
+    for (let yy = b.y; yy < b.y + b.h; yy++) for (let xx = b.x; xx < b.x + b.w; xx++) if (reached0(xx, yy)) cnt0++;
+    for (let yy = b.y + 1; yy < b.y + b.h - 1; yy++) for (let xx = b.x + 1; xx < b.x + b.w - 1; xx++) {
+      if (tiles[idx(xx, yy)] !== floor || !reached0(xx, yy)) continue;
+      if (Math.abs(xx - b.door[0]) + Math.abs(yy - b.door[1]) <= 2) continue;
+      const wallAdj = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => tiles[idx(xx + dx, yy + dy)] === T.WALL);
+      if (!wallAdj) continue;
+      tiles[idx(xx, yy)] = T.F_CRATE;
+      const r1 = localReach(tiles, b);
+      let cnt1 = 0;
+      for (let y2 = b.y; y2 < b.y + b.h; y2++) for (let x2 = b.x; x2 < b.x + b.w; x2++) if (r1(x2, y2)) cnt1++;
+      const ok = cnt1 >= cnt0 - 1 && canSearchFrom(tiles, r1, xx + 0.5, yy + 0.5) && okOthers0.every(o => canSearchFrom(tiles, r1, o.x, o.y));
+      if (!ok) { tiles[idx(xx, yy)] = floor; continue; }
+      c.x = xx + 0.5; c.y = yy + 0.5; c.furn = T.F_CRATE;
+      return true;
+    }
+    return false;
   }
   function nearRoad(x: number, y: number, r: number) {
     for (let yy = y - r; yy <= y + r; yy += 2) for (let xx = x - r; xx <= x + r; xx += 2) if (inb(xx, yy) && isRoadLike(tiles[idx(xx, yy)])) return true;
