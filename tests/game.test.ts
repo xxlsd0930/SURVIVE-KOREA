@@ -8,6 +8,7 @@ import { GameSim } from '../server/game/GameSim';
 import { validateGameConfig, PROFESSIONS, BAL } from '../server/game/config';
 import { TUNING } from '../server/game/VehicleSystem';
 import { ID_CONTAINER, ID_VEHICLE, SimWorld } from '../server/game/core';
+import { rollLoot } from '../server/game/LootSystem';
 import { REGIONS, VEHICLES, ITEMS } from '../server/data';
 import type { ProfessionId } from '../shared/protocol';
 
@@ -590,6 +591,22 @@ export function simulateDrive(get: (x: number, y: number) => number, path: [numb
   return { sec: t, arrived: false, dist, stuck };
 }
 
+/** Phase 2.5: 특산품 보장 컨테이너 — 첫 조사에 특산품이 반드시 있고, 한 번 생성된 내용은 다시 조사해도 바뀌지 않는다 */
+async function specialtyTests(): Promise<R[]> {
+  const out: R[] = [];
+  const { World } = await import('../server/world/World');
+  const w = await World.create(12345);
+  const sim = new GameSim(w, { seed: 12345, practice: false, now: () => 0 });
+  const core = sim.core;
+  const spec = core.containers.filter(c => c.specialty);
+  const bad = spec.filter(c => { const sp = REGIONS.find(r => r.id === c.region)?.specialty; return !sp || !rollLoot(core, c).some(s => s.id === sp); });
+  out.push({ name: 'P2.5 특산품 보장 컨테이너: 지역마다 1개, 조사 시 특산품 포함', ok: spec.length >= 18 && bad.length === 0, detail: `보장 컨테이너 ${spec.length}, 특산품 없음 ${bad.length}` });
+  const busan = spec.find(c => c.region === 'busan');
+  out.push({ name: 'P2.5 부산 보장 컨테이너 내용 = 어묵 포함', ok: !!busan && rollLoot(core, busan).some(s => s.id === 'busan_eomuk'), detail: busan ? `${busan.name} (${busan.x},${busan.y})` : '없음' });
+  // 재조사로 다시 채워지지 않는 것(한 번만 생성·공유)은 기존 '조사 결과 공유·재조사' 테스트가 같은 경로(cont.items 가 null 일 때만 rollLoot)를 검증한다
+  return out;
+}
+
 async function measureReal(): Promise<R[]> {
   const out: R[] = [];
   const { World } = await import('../server/world/World');
@@ -619,6 +636,7 @@ async function measureReal(): Promise<R[]> {
 if (/game\.test\.js$/.test(process.argv[1] ?? '')) {
   (async () => {
     const res = await runGameTests();
+    res.push(...await specialtyTests());
     if (process.env.GAME_TEST_REAL) res.push(...await measureReal());
     let fail = 0;
     for (const r of res) { if (!r.ok) fail++; console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  — ' + r.detail : ''}`); }

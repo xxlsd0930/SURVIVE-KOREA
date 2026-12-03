@@ -1,4 +1,5 @@
 // NetworkManager — WebSocket 연결 수명주기, 메시지 검증·라우팅, 지연 측정.
+import { netBytes } from '../match/TickStats';
 import type { WebSocket } from 'ws';
 import type { C2S } from '../../shared/protocol';
 import { Conn } from './Conn';
@@ -25,6 +26,7 @@ export class NetworkManager {
     this.conns.add(conn);
     ws.on('message', (data: Buffer, isBinary: boolean) => {
       if (isBinary) return;
+      conn.bytesIn += data.length; netBytes.in += data.length; netBytes.msgsIn++;
       if (!conn.allowMessage(MSG_PER_SEC)) { if (conn.dropped > 300) conn.close(4008, 'rate limit'); return; }
       const raw = data.toString();
       if (TEST_HOOKS && raw.startsWith('{"t":"debug"')) { // 테스트 전용 (SK_TEST_HOOKS=1), 운영 경로와 분리
@@ -47,7 +49,11 @@ export class NetworkManager {
   }
 
   private handle(conn: Conn, msg: C2S) {
-    if (msg.t === 'ping') return conn.send({ t: 'pong', c: msg.c, s: Date.now() });
+    if (msg.t === 'ping') {
+      // F3 모니터용 실측값: 서버 틱(방), 이 연결의 누적 송수신 바이트
+      const tk = conn.room?.tickStats.summary();
+      return conn.send({ t: 'pong', c: msg.c, s: Date.now(), ...(tk ? { tk: { hz: tk.hz, avg: tk.tickMs.avg, p95: tk.tickMs.p95, p99: tk.tickMs.p99, max: tk.tickMs.max, snap: tk.snapGapMs.avg } } : {}), bo: conn.bytesOut, bi: conn.bytesIn });
+    }
     if (msg.t === 'hello') return this.hello(conn, msg);
     if (!conn.profile) return conn.send({ t: 'error', msg: '먼저 hello 를 보내야 합니다.', code: 'no_hello' });
     const room = conn.room;

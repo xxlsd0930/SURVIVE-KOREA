@@ -238,6 +238,36 @@ export function SettingsPage() {
           <div style={{ marginBottom: 6 }}>효과음 음량: {Math.round(st.volume * 100)}% <span className="tag">합성 효과음 (임시)</span></div>
           <input type="range" min={0} max={1} step={0.05} value={st.volume} onChange={e => upd({ volume: +e.target.value })} style={{ width: '100%' }} />
         </div>
+        <div style={{ borderTop: '1px solid #333', paddingTop: 12, marginBottom: 10, fontWeight: 700 }}>그래픽 <span style={{ fontWeight: 400, fontSize: 12, color: '#8b8b84' }}>— 화면 표현만 바뀌며 게임 규칙(이동·충돌·시야·밤 어둠)은 같습니다</span></div>
+        <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '8px 10px', alignItems: 'center', marginBottom: 16, fontSize: 14 }}>
+          <span>그래픽 품질</span>
+          <select className="field" value={st.gfx} onChange={e => upd({ gfx: e.target.value })}>
+            <option value="high">높음 (장식·물결 모두)</option><option value="medium">중간 (물결 절반)</option><option value="low">낮음 (풀·바위 장식, 물결 끔)</option>
+          </select>
+          <span>FPS 상한</span>
+          <select className="field" value={st.fpsCap} onChange={e => upd({ fpsCap: +e.target.value })}>
+            <option value={0}>모니터 주사율</option><option value={144}>144</option><option value={120}>120</option><option value={60}>60</option><option value={30}>30</option>
+          </select>
+          <span>내부 해상도</span>
+          <select className="field" value={st.renderScale} onChange={e => upd({ renderScale: +e.target.value })}>
+            <option value={1}>100%</option><option value={0.75}>75%</option><option value={0.5}>50% (저사양)</option>
+          </select>
+          <span>조명</span>
+          <select className="field" value={st.lighting} onChange={e => upd({ lighting: e.target.value })}>
+            <option value="high">부드러운 손전등 원</option><option value="low">단순 원 (가벼움)</option>
+          </select>
+          <span>카메라 부드러움</span>
+          <select className="field" value={st.camSmooth} onChange={e => upd({ camSmooth: e.target.value })}>
+            <option value="normal">보통</option><option value="strong">강하게</option><option value="off">끔 (즉시 따라감)</option>
+          </select>
+        </div>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+          <input type="checkbox" checked={st.shadows} onChange={e => upd({ shadows: e.target.checked })} /> 캐릭터 그림자
+        </label>
+        <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 16 }}>
+          <input type="checkbox" checked={st.shake} onChange={e => upd({ shake: e.target.checked })} /> 충돌 시 화면 흔들림
+        </label>
+        <div style={{ fontSize: 12, color: '#8b8b84', marginBottom: 12 }}>내부 해상도는 다음에 게임 화면을 열 때(또는 창 크기를 바꿀 때) 적용됩니다. F3: 성능 모니터.</div>
         <div style={{ opacity: .5 }}>키 설정 변경 <span className="tag soon">예정</span></div>
       </div>
     </Shell>

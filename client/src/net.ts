@@ -17,6 +17,8 @@ class Net {
   private pingTimer: any = null;
   lastPong = 0;
   name = '';
+  /** F3 모니터용 실측: 핑 기록, 지터(연속 RTT 차이 평균), 서버 틱, 송수신 바이트(서버가 센 값)와 초당 속도 */
+  stats = { rtts: [] as number[], jitter: 0, tk: null as null | { hz: number; avg: number; p95: number; p99: number; max: number; snap: number }, bo: 0, bi: 0, boRate: 0, biRate: 0, at: 0 };
 
   connect(name: string) {
     this.name = name;
@@ -79,9 +81,19 @@ class Net {
         break;
       }
       case 'pong': {
-        const rtt = performance.now() - m.c;
-        this.lastPong = performance.now();
-        setState({ ping: Math.round(rtt) });
+        const now = performance.now();
+        const rtt = now - m.c;
+        this.lastPong = now;
+        const st = this.stats;
+        st.rtts.push(rtt); if (st.rtts.length > 30) st.rtts.shift();
+        let j = 0; for (let i = 1; i < st.rtts.length; i++) j += Math.abs(st.rtts[i] - st.rtts[i - 1]);
+        st.jitter = st.rtts.length > 1 ? j / (st.rtts.length - 1) : 0;
+        if (m.tk) st.tk = m.tk;
+        if (typeof m.bo === 'number' && typeof m.bi === 'number') {
+          if (st.at && now > st.at) { const sec = (now - st.at) / 1000; st.boRate = (m.bo - st.bo) / sec; st.biRate = (m.bi - st.bi) / sec; }
+          st.bo = m.bo; st.bi = m.bi; st.at = now;
+        }
+        if (Math.round(rtt) !== getState().ping) setState({ ping: Math.round(rtt) });
         break;
       }
       case 'msg':

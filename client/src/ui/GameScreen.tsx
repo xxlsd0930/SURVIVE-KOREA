@@ -1,6 +1,6 @@
 // 게임 화면: 2.5D 캔버스 + HUD (지시서 26절 배치)
 import { useEffect, useRef, useState } from 'react';
-import { useStore, setState, getState, serverNow } from '../store';
+import { useStore, useSel, setState, getState, serverNow } from '../store';
 import { net } from '../net';
 import { session, leaveRoom } from '../session';
 import { Engine, tileRGB } from '../game/engine';
@@ -16,15 +16,19 @@ const fmt = (sec: number) => { const s = Math.max(0, Math.floor(sec)); return `$
 const dayLabel = (d: number) => (d < 0.22 || d > 0.8 ? '밤' : d < 0.3 ? '새벽' : d < 0.7 ? '낮' : '저녁');
 
 export function GameScreen() {
-  const s = useStore();
+  // 화면 구성에 필요한 값만 구독 (스냅샷 10Hz 마다 HUD 전체가 다시 그려지지 않게)
+  const s = useSel(st => ({
+    gsVer: st.gsVer, screen: st.screen, death: st.death, alive: st.alive, respawnPicking: st.respawnPicking, mode: st.room?.mode, inVeh: !!st.self?.vehicle,
+    invOpen: st.invOpen, hasBox: !!st.box, craftOpen: st.craftOpen, vehMenu: st.vehMenu, showMap: st.showMap, menuOpen: st.menuOpen, showDebug: st.showDebug,
+  }));
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     if (!session.gs || !ref.current) return;
     const e = new Engine(ref.current, session.gs);
     session.engine = e;
     return () => { e.destroy(); if (session.engine === e) session.engine = null; };
-  }, [session.gs]);
-  const practice = s.room?.mode === 'practice';
+  }, [s.gsVer]);
+  const practice = s.mode === 'practice';
   return (
     <div style={{ position: 'absolute', inset: 0, background: '#000' }}>
       <canvas ref={ref} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} onContextMenu={e => e.preventDefault()} />
@@ -37,10 +41,10 @@ export function GameScreen() {
           <Minimap />
           <GameChat />
           <QuickSlots />
-          {s.self?.vehicle ? <VehiclePanel /> : <EquipPanel />}
+          {s.inVeh ? <VehiclePanel /> : <EquipPanel />}
           <Prompt />
           {s.invOpen && <InventoryPanel />}
-          {s.box && <BoxPanel />}
+          {s.hasBox && <BoxPanel />}
           {s.craftOpen && <CraftPanel />}
           {s.vehMenu != null && <VehicleMenu id={s.vehMenu} />}
           {s.death && !s.alive && <DeathScreen />}
@@ -104,13 +108,14 @@ function StatusPanel() {
 }
 
 function TopCenter({ practice }: { practice: boolean }) {
-  const s = useStore();
+  // 선택자는 평평한 원시값만 돌려준다 (중첩 객체는 매번 새로 만들어져 무한 갱신이 된다)
+  const hud = useSel(st => ({ sessLeft: st.hud.sessLeft, players: st.hud.players, day: dayLabel(st.hud.day), mp: st.mapPlayers.length }));
   return (
     <div style={{ position: 'absolute', left: '50%', top: 10, transform: 'translateX(-50%)', textAlign: 'center' }}>
       <div className="panel" style={{ padding: '6px 18px', display: 'flex', gap: 18, alignItems: 'center', background: 'rgba(14,16,18,.82)' }}>
-        <span title="세션 남은 시간"><span style={{ color: '#8b8b84', fontSize: 12 }}>남은 시간 </span><b style={{ fontSize: 20, fontFamily: 'monospace', color: s.hud.sessLeft < 300 ? '#ff5a4a' : '#e9e4d2' }}>{fmt(s.hud.sessLeft)}</b></span>
-        <span><span style={{ color: '#8b8b84', fontSize: 12 }}>생존자 </span><b>{s.mapPlayers.length || s.hud.players}</b></span>
-        <span style={{ fontSize: 13, color: '#c2a060' }}>{dayLabel(s.hud.day)}</span>
+        <span title="세션 남은 시간"><span style={{ color: '#8b8b84', fontSize: 12 }}>남은 시간 </span><b style={{ fontSize: 20, fontFamily: 'monospace', color: hud.sessLeft < 300 ? '#ff5a4a' : '#e9e4d2' }}>{fmt(hud.sessLeft)}</b></span>
+        <span><span style={{ color: '#8b8b84', fontSize: 12 }}>생존자 </span><b>{hud.mp || hud.players}</b></span>
+        <span style={{ fontSize: 13, color: '#c2a060' }}>{hud.day}</span>
         {practice && <span className="tag warn">연습 모드</span>}
       </div>
       <div style={{ fontSize: 11, color: '#8b8b84', marginTop: 4 }}>재난 경보 Phase 3 예정</div>
@@ -120,7 +125,7 @@ function TopCenter({ practice }: { practice: boolean }) {
 
 const local: { c: HTMLCanvasElement | null; t: number; x: number; y: number } = { c: null, t: 0, x: 0, y: 0 };
 function Minimap() {
-  const s = useStore();
+  const place = useSel(st => st.hud.place);
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     let raf = 0;
@@ -193,7 +198,7 @@ function Minimap() {
   return (
     <div style={{ position: 'absolute', right: 12, top: 12 }}>
       <canvas ref={ref} width={200} height={200} style={{ width: 200, height: 200, border: '1px solid #444', borderRadius: 4, background: '#000' }} />
-      <div style={{ fontSize: 13, fontWeight: 700, textAlign: 'right' }}>{s.hud.place}</div>
+      <div style={{ fontSize: 13, fontWeight: 700, textAlign: 'right' }}>{place}</div>
       <NearbyInfo />
       <div style={{ fontSize: 11, color: '#8b8b84', textAlign: 'right' }}>M: 전국 지도 (클릭: 웨이포인트)</div>
     </div>
@@ -201,7 +206,7 @@ function Minimap() {
 }
 
 function GameChat() {
-  const s = useStore();
+  const s = useSel(st => ({ chatOpen: st.chatOpen, chat: st.chat }));
   const [text, setText] = useState('');
   const [ch, setCh] = useState<'all' | 'near'>('all');
   const inp = useRef<HTMLInputElement>(null);
@@ -253,7 +258,7 @@ function NearbyInfo() {
 }
 
 function QuickSlots() {
-  const s = useStore();
+  const s = useSel(st => ({ self: st.self }));
   const self = s.self;
   const job = self?.job;
   return (
@@ -282,7 +287,7 @@ function QuickSlots() {
 }
 
 function EquipPanel() {
-  const s = useStore();
+  const s = useSel(st => ({ self: st.self }));
   const self = s.self;
   if (!self) return null;
   const w = self.equip.weapon;
@@ -304,7 +309,7 @@ function EquipPanel() {
 }
 
 function VehiclePanel() {
-  const s = useStore();
+  const s = useSel(st => ({ self: st.self, vehSpeed: Math.round(st.vehSpeed * 10) / 10 }));
   const v = s.self?.vehicle;
   if (!v) return null;
   const kmh = Math.abs(s.vehSpeed || v.speed) * 12; // 화면 체감용 표시값 (타일/초 × 12). 지도 압축 때문에 실제 km/h 아님
@@ -323,7 +328,7 @@ function VehiclePanel() {
 }
 
 function Prompt() {
-  const s = useStore();
+  const s = useSel(st => ({ prompt: st.prompt, invOpen: st.invOpen, craftOpen: st.craftOpen, vehMenu: st.vehMenu, alive: st.alive }));
   if (!s.prompt || s.invOpen || s.craftOpen || s.vehMenu != null || !s.alive) return null;
   return (
     <div style={{ position: 'absolute', left: '50%', bottom: 110, transform: 'translateX(-50%)', background: 'rgba(0,0,0,.65)', border: '1px solid #6a6a3a', padding: '5px 14px', fontSize: 14, color: '#f0e6c0', pointerEvents: 'none' }}>{s.prompt}</div>
@@ -490,22 +495,29 @@ function EscMenu() {
 }
 
 function DebugOverlay() {
-  const s = useStore();
   const [, force] = useState(0);
   useEffect(() => { const iv = setInterval(() => force(x => x + 1), 250); return () => clearInterval(iv); }, []);
   const d = session.engine?.debugInfo();
+  const ns = net.stats;
+  const f1 = (v: number | undefined) => (v == null ? '-' : v.toFixed(1));
+  const kb = (v: number) => (v / 1024).toFixed(1);
+  // 모든 값은 실측: 클라이언트 프레임 기록(최근 600프레임), 서버 pong 의 틱 분포(최근 60초)·바이트 카운터
   return (
-    <div style={{ position: 'absolute', left: 260, top: 12, fontFamily: 'monospace', fontSize: 12, background: 'rgba(0,0,0,.7)', padding: 8, color: '#9f9' }}>
-      FPS {d?.fps} · 핑 {s.ping}ms · 줌 {d?.zoom.toFixed(2)}<br />
-      청크 {d?.chunks} (캔버스 {d?.canvases}) · 미확인 입력 {d?.pending}<br />
-      예측 오차 {d?.err.toFixed(3)} 타일 · 주변 플레이어 {d?.others}<br />
-      차량 {d?.vehicles} · 오브젝트 {d?.objs} · 속도배율 {d?.sm?.toFixed(2)} · 달리기 {d?.cr ? 'O' : 'X'}
+    <div data-testid="f3" style={{ position: 'absolute', left: 260, top: 12, fontFamily: 'monospace', fontSize: 12, background: 'rgba(0,0,0,.75)', padding: 8, color: '#9f9', lineHeight: 1.45, pointerEvents: 'none' }}>
+      FPS {d?.fps} (평균 {f1(d?.fpsAvg)} · 1% low {f1(d?.low1)}) · 줌 {d?.zoom.toFixed(2)} · 내부해상도 ×{d?.rs}<br />
+      프레임 {f1(d?.frameAvg)} / p95 {f1(d?.frameP95)} / p99 {f1(d?.frameP99)} / 최대 {f1(d?.frameMax)} ms · 그리기 CPU {f1(d?.drawAvg)} / p95 {f1(d?.drawP95)} ms<br />
+      핑 {getState().ping}ms · 지터 {f1(ns.jitter)}ms · 스냅샷 간격 {f1(d?.snapAvg)} / p95 {f1(d?.snapP95)} / 최대 {f1(d?.snapMax)} ms<br />
+      서버 틱 {ns.tk ? `${ns.tk.hz}Hz · 처리 ${ns.tk.avg.toFixed(2)} / p95 ${ns.tk.p95.toFixed(2)} / p99 ${ns.tk.p99.toFixed(2)} / 최대 ${ns.tk.max.toFixed(2)} ms` : '- (게임 중에만)'}<br />
+      네트워크 수신 {kb(ns.boRate)} KB/s · 송신 {kb(ns.biRate)} KB/s (누적 {kb(ns.bo)} / {kb(ns.bi)} KB)<br />
+      청크 {d?.chunks} · 지면 캐시 {d?.canvases}장 ({f1(d?.canvasMB)}MB) · 정적 캐시 {d?.staticChunks}청크/{d?.staticItems}개<br />
+      렌더 오브젝트 {d?.renderObjs} · 잔해 {d?.wrecks} · 차량 {d?.vehicles} · 엔티티 {d?.objs} · 주변 플레이어 {d?.others}<br />
+      예측 오차 {d?.err.toFixed(3)} 타일 · 미확인 입력 {d?.pending} · 속도배율 {d?.sm?.toFixed(2)} · 달리기 {d?.cr ? 'O' : 'X'}
     </div>
   );
 }
 
 function Toast() {
-  const s = useStore();
+  const s = useSel(st => ({ toast: st.toast }));
   if (!s.toast) return null;
   return (
     <div style={{ position: 'absolute', left: '50%', top: 90, transform: 'translateX(-50%)', background: 'rgba(30,24,12,.92)', border: '1px solid #8a6a2a', color: '#f0d9a0', padding: '8px 16px', fontSize: 14, zIndex: 50, pointerEvents: 'none' }}>

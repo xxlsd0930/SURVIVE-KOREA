@@ -15,7 +15,7 @@ export const session = {
 net.on('gameStart', (m: GameStart) => {
   session.gs = m;
   session.overviewCanvas = null;
-  setState({ inGame: true, spawned: m.spawned, screen: m.spawned ? 'game' : 'region', showMap: false, menuOpen: false, chatOpen: false, sessionEndReason: null });
+  setState({ gsVer: getState().gsVer + 1, inGame: true, spawned: m.spawned, screen: m.spawned ? 'game' : 'region', showMap: false, menuOpen: false, chatOpen: false, sessionEndReason: null });
 });
 
 export function leaveRoom() {

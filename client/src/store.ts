@@ -1,5 +1,5 @@
 // 아주 작은 전역 상태 저장소 (React useSyncExternalStore 로 구독)
-import { useSyncExternalStore } from 'react';
+import { useSyncExternalStore, useRef } from 'react';
 import type { Profile, RoomInfo, LobbyPlayer, MapPlayer, SelfState, BoxView, Stats, DeathInfo } from '../../shared/protocol';
 
 export type Screen = 'name' | 'menu' | 'browser' | 'friends' | 'lobby' | 'region' | 'game' | 'howto' | 'settings' | 'credits' | 'ended';
@@ -46,6 +46,8 @@ export interface AppState {
   prompt: string | null; // "E — 조사하기" 등
   vehSpeed: number;
   serverClock: { t: number; at: number }; // 서버 시간 동기화 (snap.time, 수신 시각)
+  dataVer: number; // 정적 데이터(/data) 로드 완료 표시 — 선택자 구독 갱신용
+  gsVer: number; // gameStart 수신 횟수 (재접속 포함) — 게임 화면이 엔진을 새로 만드는 기준
 }
 
 let state: AppState = {
@@ -55,7 +57,7 @@ let state: AppState = {
   hud: { place: '', x: 0, y: 0, sessLeft: 0, time: 0, day: 0.5, protect: 0, players: 0 },
   showMap: false, showDebug: false, chatOpen: false, menuOpen: false,
   self: null, box: null, stats: null, alive: true, death: null, respawnPicking: false, invOpen: false, craftOpen: false, vehMenu: null,
-  waypoint: null, prompt: null, vehSpeed: 0, serverClock: { t: 0, at: 0 },
+  waypoint: null, prompt: null, vehSpeed: 0, serverClock: { t: 0, at: 0 }, dataVer: 0, gsVer: 0,
 };
 /** 현재 서버 시간(초) 추정 */
 export function serverNow(): number { const c = state.serverClock; return c.t + (performance.now() - c.at) / 1000; }
@@ -66,8 +68,32 @@ export function setState(patch: Partial<AppState>) {
   state = { ...state, ...patch };
   subs.forEach(f => f());
 }
+const subscribe = (cb: () => void) => { subs.add(cb); return () => { subs.delete(cb); }; };
 export function useStore(): AppState {
-  return useSyncExternalStore(cb => { subs.add(cb); return () => subs.delete(cb); }, () => state);
+  return useSyncExternalStore(subscribe, () => state);
+}
+/** 얕은 비교 (원시값, 또는 키별 Object.is) */
+function shallowEq(a: any, b: any): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) if (!Object.is(a[k], b[k])) return false;
+  return true;
+}
+/**
+ * Phase 2.5-C: 선택자 구독. 스냅샷(10Hz)마다 전체 상태가 바뀌어도 고른 값이 같으면 다시 그리지 않는다.
+ * 예) const { screen, inGame } = useSel(s => ({ screen: s.screen, inGame: s.inGame }))
+ */
+export function useSel<T>(sel: (s: AppState) => T): T {
+  const ref = useRef<{ v: T } | null>(null);
+  const get = () => {
+    const v = sel(state);
+    if (ref.current && shallowEq(ref.current.v, v)) return ref.current.v;
+    ref.current = { v };
+    return v;
+  };
+  return useSyncExternalStore(subscribe, get);
 }
 
 let chatId = 1;

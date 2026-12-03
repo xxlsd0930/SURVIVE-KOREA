@@ -104,7 +104,7 @@ async function main() {
     check('게임 중 난입 + 출생(8명)', extra.every(x => x.stats.spawned), `${extra.length}명`);
     await sleep(400);
     let pair: [BotClient, BotClient] | null = null;
-    for (const X of extra) for (const Y of extra) if (X !== Y && !pair && Math.hypot(X.stats.x - Y.stats.x, X.stats.y - Y.stats.y) <= 38) pair = [X, Y];
+    for (const X of extra) for (const Y of extra) if (X !== Y && !pair && Math.hypot(X.stats.x - Y.stats.x, X.stats.y - Y.stats.y) <= 30) pair = [X, Y]; // Phase 2.5: Y 가 아래에서 최대 ~5타일 움직이므로 시야(40) 안에 남도록 여유 10타일 (판정 조건은 그대로)
     if (pair) {
       const [X, Y] = pair;
       const e = X.others.get(Y.playerId);

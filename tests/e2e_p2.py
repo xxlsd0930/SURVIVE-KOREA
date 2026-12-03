@@ -328,7 +328,7 @@ async def main():
     global ITEMS
     db = os.path.join(tempfile.gettempdir(), f'sk-e2ep2-{PORT}.db')
     env = dict(os.environ, PORT=str(PORT), DB_FILE=db, MIN_PLAYERS='2', COUNTDOWN_SEC='2', SK_TEST_HOOKS='1')
-    log = open(f'/tmp/e2ep2-srv-{PORT}.log', 'w')
+    log = open(os.path.join(tempfile.gettempdir(), f'e2ep2-srv-{PORT}.log'), 'w')  # Windows 호환 (Phase 2.5)
     srv = subprocess.Popen(['node', '--no-warnings', os.path.join(ROOT, 'dist', 'server.js')], cwd=ROOT, env=env, stdout=log, stderr=log)
     try:
         for _ in range(60):

@@ -2,6 +2,7 @@
 import type { WebSocket } from 'ws';
 import type { Profile, S2C } from '../../shared/protocol';
 import type { Room } from '../match/Room';
+import { netBytes } from '../match/TickStats';
 
 let nextConnId = 1;
 
@@ -24,8 +25,13 @@ export class Conn {
 
   constructor(public ws: WebSocket, public ip: string) {}
 
+  bytesOut = 0; bytesIn = 0;
   send(msg: S2C) {
-    if (this.ws.readyState === 1) this.ws.send(JSON.stringify(msg));
+    if (this.ws.readyState !== 1) return;
+    const data = JSON.stringify(msg);
+    const n = Buffer.byteLength(data);
+    this.bytesOut += n; netBytes.out += n; netBytes.msgsOut++;
+    this.ws.send(data);
   }
 
   /** 초당 limit 개를 넘으면 false (해당 메시지 무시) */

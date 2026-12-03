@@ -3,6 +3,7 @@ import { World } from '../server/world/World';
 import { T, TILES, isFurniture } from '../shared/tiles';
 import { latToY } from '../shared/constants';
 import { regionSupply } from '../tools/regionSupply';
+import { checkMap } from '../tools/facilityCheck';
 import { WORLD_W as W, WORLD_H as H, CHUNK, CHUNKS_X, CHUNKS_Y, MAP_SCALE } from '../shared/constants';
 
 export interface TestResult { name: string; ok: boolean; detail?: string }
@@ -112,6 +113,24 @@ export async function runWorldTests(seed = 12345, world?: World): Promise<TestRe
   const bp = w.buildingsPacked();
   res.push({ name: 'buildingsPacked 형식', ok: bp.buildings.length === w.gen.buildings.length * 7 && bp.buildings.every((v, i) => i % 7 !== 4 || v < bp.types.length) });
   res.push({ name: 'placeName', ok: w.placeName(w.gen.regions[0].cx, w.gen.regions[0].cy) === '서울', detail: `${w.placeName(10, 10)}` });
+
+  // ---- Phase 2.5 ----
+  {
+    const { reports, unreachableIds } = checkMap(w.gen);
+    const lack = reports.filter(r => r.missing.length);
+    res.push({ name: 'P2.5 지역별 필수 시설(식량·시장/마트·의료·장비·주유) + 특산품 보장, 걸어서 조사 가능', ok: lack.length === 0, detail: lack.map(r => `${r.name}: ${r.missing.join(',')}`).join(' / ') || `${reports.length}개 지역 충족` });
+    res.push({ name: 'P2.5 모든 컨테이너 도보 접근 가능(출생점 BFS + 사거리 2.2·시야)', ok: unreachableIds.length === 0, detail: `접근 불가 ${unreachableIds.length}/${w.gen.containers.length}` });
+    const busan = reports.find(r => r.id === 'busan')!;
+    res.push({ name: 'P2.5 부산 특산품(어묵) 보장 컨테이너 1개(시장·마트)', ok: busan.specialtyGuaranteed === 1, detail: `보장 ${busan.specialtyGuaranteed}, 시장·마트 ${busan.specialtyBuildings}` });
+    // 잔해: 1대 = 오브젝트 1개, 오브젝트 칸 = WRECK 타일 (보이지 않는 충돌 없음)
+    const wr = w.gen.wrecks || [];
+    let wreckTiles = 0; for (const t of w.tiles) if (t === T.WRECK) wreckTiles++;
+    let covered = 0; const seen = new Set<number>();
+    for (const o of wr) for (let y = o.y; y < o.y + o.h; y++) for (let x = o.x; x < o.x + o.w; x++) { const k = y * W + x; if (!seen.has(k) && w.tiles[k] === T.WRECK) { seen.add(k); covered++; } }
+    res.push({ name: 'P2.5 서울 잔해 400~600대, 모든 WRECK 타일이 잔해 오브젝트에 속함', ok: wr.length >= 400 && wr.length <= 600 && covered === wreckTiles, detail: `오브젝트 ${wr.length}, WRECK 타일 ${wreckTiles}, 오브젝트가 덮는 타일 ${covered}` });
+    const bp = w.buildingRegionsPacked();
+    res.push({ name: 'P2.5 gameStart 건물 지역 표(buildingRegions) 길이·인덱스', ok: bp.regions.length === w.gen.buildings.length && bp.regions.every(i => i >= -1 && i < bp.ids.length) && w.wrecksPacked().length === wr.length * 5 });
+  }
 
   // Phase 1 필수 지역
   const ctl = w.gen.control;

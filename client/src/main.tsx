@@ -1,7 +1,7 @@
 // 클라이언트 진입점
 import { createRoot } from 'react-dom/client';
 import { useEffect } from 'react';
-import { useStore, getState, setState } from './store';
+import { useStore, useSel, getState, setState } from './store';
 import { net, loadProfile } from './net';
 import { loadData } from './data';
 import { session } from './session';
@@ -12,8 +12,8 @@ import { Lobby } from './ui/Lobby';
 import { GameScreen, Toast } from './ui/GameScreen';
 
 function App() {
-  const s = useStore();
-  useEffect(() => { loadData().then(() => setState({})); }, []);
+  const s = useSel(st => ({ inGame: st.inGame, screen: st.screen, dataVer: st.dataVer }));
+  useEffect(() => { loadData().then(() => setState({ dataVer: getState().dataVer + 1 })); }, []);
   if (s.inGame && (s.screen === 'region' || s.screen === 'game')) return <GameScreen />;
   let page: any;
   switch (s.screen) {

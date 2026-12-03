@@ -1,4 +1,5 @@
 // Room — 하나의 서버(매치). 단계: generating → lobby → countdown → playing → ended
+import { TickStats } from './TickStats';
 import crypto from 'node:crypto';
 import type { LobbyPlayer, RoomInfo, RoomMode, RoomPhase, S2C, MapPlayer, Action, ProfessionId } from '../../shared/protocol';
 import { TICK_HZ, SNAPSHOT_EVERY, DAY_LENGTH_SEC, SESSION_SEC, SPAWN_PROTECT_SEC, MAX_PLAYERS, WORLD_W, WORLD_H, CHUNK, OVERVIEW_SCALE, VIEW_RADIUS } from '../../shared/constants';
@@ -46,7 +47,8 @@ export class Room {
   private tickN = 0;
   private resendSelf?: Set<number>;
   private timer: NodeJS.Timeout | null = null;
-  lastTickMs = 0; // 성능 측정
+  lastTickMs = 0; // 성능 측정 (마지막 1틱 — 분포는 tickStats)
+  readonly tickStats = new TickStats();
 
   constructor(opts: RoomOpts) {
     this.id = opts.id; this.name = opts.name; this.mode = opts.mode; this.isPublic = opts.isPublic; this.code = opts.code;
@@ -367,6 +369,7 @@ export class Room {
   // ---------- 루프 ----------
   private tick() {
     const t0 = performance.now();
+    this.tickStats.begin(t0);
     this.tickN++;
     const now = Date.now();
     if (this.phase === 'countdown') {
@@ -388,9 +391,11 @@ export class Room {
       if (this.elapsedSec() >= SESSION_LEN) this.end('세션 시간 30분이 종료되었습니다. (승리·패배 판정은 Phase 5에서 구현 예정)');
     }
     this.lastTickMs = performance.now() - t0;
+    if (this.phase === 'playing') this.tickStats.end(this.lastTickMs);
   }
 
   private sendSnapshots(now: number) {
+    this.tickStats.snap(performance.now());
     const w = this.world!;
     const el = this.elapsedSec();
     const day = ((el + DAY_LENGTH_SEC * 0.3) % DAY_LENGTH_SEC) / DAY_LENGTH_SEC;

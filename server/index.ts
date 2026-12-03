@@ -8,9 +8,13 @@ import { MatchManager } from './match/MatchManager';
 import { NetworkManager } from './net/NetworkManager';
 import { PersistenceManager } from './persistence/PersistenceManager';
 import { MAX_MSG_BYTES } from './net/validate';
+import { netBytes } from './match/TickStats';
+let lastCpu: { u: NodeJS.CpuUsage; t: number } | null = null;
 
 const PORT = Number(process.env.PORT ?? 8080);
-const HOST = process.env.HOST || '0.0.0.0';
+// 기본은 이 PC 에서만 접속(127.0.0.1). 같은 공유기(LAN) 친구와 하려면 HOST=0.0.0.0 으로 따로 실행한다(START_GAME_LAN.bat).
+// 포트포워딩·방화벽 변경은 자동으로 하지 않는다.
+const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const DB_FILE = process.env.DB_FILE || path.join(ROOT_DIR, 'var', 'survive.db');
 const DATA_WHITELIST = new Set(['regions.json', 'geo.json', 'items.json', 'professions.json']); // balance.json 은 비공개
@@ -45,7 +49,11 @@ const server = http.createServer((req, res) => {
 
   if (p === '/api/health') {
     const mem = process.memoryUsage();
-    const body = JSON.stringify({ ok: true, uptimeSec: Math.round((Date.now() - startedAt) / 1000), ...match.stats(), connections: net.conns.size, rssMB: Math.round(mem.rss / 1048576), heapMB: Math.round(mem.heapUsed / 1048576), profiles: db.profileCount() });
+    // CPU: process.cpuUsage() 직전 요청 이후 증분 (Windows 포함 모든 OS 동작). 100% = 코어 1개
+    const cpu = process.cpuUsage(), nowT = performance.now();
+    const cpuPct = lastCpu ? Math.round(((cpu.user - lastCpu.u.user + cpu.system - lastCpu.u.system) / 1000) / Math.max(1, nowT - lastCpu.t) * 1000) / 10 : null;
+    lastCpu = { u: cpu, t: nowT };
+    const body = JSON.stringify({ ok: true, pid: process.pid, game: 'survive-korea', uptimeSec: Math.round((Date.now() - startedAt) / 1000), ...match.stats(), connections: net.conns.size, rssMB: Math.round(mem.rss / 1048576), heapMB: Math.round(mem.heapUsed / 1048576), heapTotalMB: Math.round(mem.heapTotal / 1048576), cpuPct, cpuUserMs: Math.round(cpu.user / 1000), cpuSysMs: Math.round(cpu.system / 1000), net: netBytes, profiles: db.profileCount() });
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
     res.end(body);
     return;
@@ -73,8 +81,13 @@ server.on('upgrade', (req, socket, head) => {
 server.listen(PORT, HOST, () => {
   const addr = server.address();
   const port = typeof addr === 'object' && addr ? addr.port : PORT;
-  console.log(`[server] SURVIVE KOREA 서버 실행: http://localhost:${port}  (WS: /ws, 최소 시작 인원 ${process.env.MIN_PLAYERS || 2})`);
+  console.log(`[server] SURVIVE KOREA 서버 실행: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${port}  (WS: /ws, 최소 시작 인원 ${process.env.MIN_PLAYERS || 2})`);
+  if (HOST === '0.0.0.0') console.log('[server] LAN 모드: 같은 공유기의 다른 PC 에서 이 PC 의 내부 IP 로 접속할 수 있습니다. (포트포워딩·방화벽은 자동으로 바꾸지 않습니다)');
+  // START_GAME.bat 가 지정한 PID 파일 — STOP_GAME.bat 가 이 게임 서버만 골라 종료하는 데 쓴다
+  if (PID_FILE) { try { fs.mkdirSync(path.dirname(PID_FILE), { recursive: true }); fs.writeFileSync(PID_FILE, String(process.pid)); } catch (e) { console.warn('[server] PID 파일 기록 실패', e); } }
 });
+const PID_FILE = process.env.SK_PID_FILE || '';
+process.on('exit', () => { if (PID_FILE) try { if (fs.readFileSync(PID_FILE, 'utf8').trim() === String(process.pid)) fs.unlinkSync(PID_FILE); } catch { /* 이미 없음 */ } });
 
 function shutdown() {
   console.log('[server] 종료 중...');

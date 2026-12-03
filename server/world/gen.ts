@@ -758,6 +758,8 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
       if (!((t === T.ROAD || t === T.CONCRETE || t === T.ALLEY || t === T.STEEP) && !reserved[idx(x, y)])) continue;
       // 고립된 조각(물·암벽에 둘러싸인 해안 바위 등) 금지: 반경 20 안에서 걸어서 닿는 칸이 200 이상이어야 한다
       if (spawnReach(x, y, 20, 200) < 200) continue;
+      // 출생 직후 갇힌 느낌 방지: 상하좌우 중 한 방향은 6칸 이상 곧게 걸을 수 있어야 한다
+      if (![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => { for (let k = 1; k <= 6; k++) { const xx = x + dx * k, yy = y + dy * k; if (!inb(xx, yy) || !TILES[tiles[idx(xx, yy)]].walk) return false; } return true; })) continue;
       rg.spawnPts.push([x + 0.5, y + 0.5]);
     }
   }

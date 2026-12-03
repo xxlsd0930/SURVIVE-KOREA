@@ -214,4 +214,5 @@ export type S2C =
   | { t: 'msg'; kind: 'system' | 'chat' | 'alert' | 'toast'; text: string; from?: string; ch?: string }
   | { t: 'error'; msg: string; code?: string }
   | { t: 'sessionEnd'; reason: string }
-  | { t: 'pong'; c: number; s: number };
+  /** tk: 방 서버 틱 실측(최근 60초) — hz, 처리시간 avg/p95/p99/max(ms), snap=스냅샷 간격 평균(ms). bo/bi: 이 연결 누적 송신/수신 바이트 */
+  | { t: 'pong'; c: number; s: number; tk?: { hz: number; avg: number; p95: number; p99: number; max: number; snap: number }; bo?: number; bi?: number };
