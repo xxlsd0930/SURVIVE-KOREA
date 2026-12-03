@@ -1,0 +1,234 @@
+{
+ "format": "SKWC v1",
+ "worldW": 1920,
+ "worldH": 3328,
+ "chunk": 32,
+ "chunksX": 60,
+ "chunksY": 104,
+ "mapScale": 2,
+ "layers": [
+  "tiles(shared/tiles.ts T)",
+  "provenance(bit: 1 osm, 2 ne, 4 sgis, 8 generated)",
+  "urban(1 주거, 2 상업, 3 공업, 4 공항)",
+  "roadcls(1 motorway … 6 minor, 7 generated)",
+  "elev(10m 단위 추정, generated)"
+ ],
+ "projection": {
+  "method": "등장방형 선형 투영 (shared/constants lonToX/latToY)",
+  "lon": [
+   125.9,
+   129.9
+  ],
+  "lat": [
+   33,
+   38.7
+  ],
+  "kmPerTile": 0.19
+ },
+ "hasOsm": true,
+ "hasNe": true,
+ "hasSgis": true,
+ "hasElevation": true,
+ "foreignLandTiles": 483126,
+ "provenanceTileCounts": {
+  "osm": 2549764,
+  "ne": 6306416,
+  "sgis": 2829853,
+  "generated": 1242014
+ },
+ "connectivity": [
+  {
+   "a": "seoul",
+   "b": "seongnam",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "seongnam",
+   "b": "cheonan",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "cheonan",
+   "b": "daejeon",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "daejeon",
+   "b": "daegu",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "daegu",
+   "b": "gyeongju",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "gyeongju",
+   "b": "busan",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "daejeon",
+   "b": "jeonju",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "jeonju",
+   "b": "gwangju",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "gwangju",
+   "b": "mokpo",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "incheon",
+   "b": "suwon",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "suwon",
+   "b": "gangneung",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "chuncheon",
+   "b": "daegu",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "daegu",
+   "b": "busan",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "busan",
+   "b": "changwon",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "changwon",
+   "b": "gwangju",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "seoul",
+   "b": "incheon",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "incheon",
+   "b": "mokpo",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "busan",
+   "b": "ulsan",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "ulsan",
+   "b": "pohang",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "pohang",
+   "b": "gangneung",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "seoul",
+   "b": "namyangju",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "namyangju",
+   "b": "chuncheon",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "namyangju",
+   "b": "seongnam",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "seongnam",
+   "b": "cheongju",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "cheongju",
+   "b": "daejeon",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "cheonan",
+   "b": "cheongju",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "gyeongju",
+   "b": "pohang",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "gwangju",
+   "b": "daegu",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "jeju",
+   "b": "seogwipo",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "seogwipo",
+   "b": "jeju",
+   "connected": true,
+   "generatedConnector": false
+  },
+  {
+   "a": "jeju",
+   "b": "seogwipo",
+   "connected": true,
+   "generatedConnector": false
+  }
+ ],
+ "generatedConnectors": [],
+ "distortion": {
+  "pairs": 231,
+  "ratioMin": 0.995,
+  "ratioMax": 1.037,
+  "note": "1.0 = 실제 거리 비율 유지(축척 KM_PER_TILE 기준). 경도 방향은 위도에 따라 ±3~4% 왜곡(등장방형)."
+ }
+}

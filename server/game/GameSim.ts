@@ -1,0 +1,350 @@
+// GameSim — Phase 2 게임 로직 묶음 (docs/ARCHITECTURE.md P2-4 계약).
+// Room/PlayerManager(Server Agent)는 입력·행동을 여기로 넘기고, 동기화 데이터를 여기서 받아 전송한다.
+import type { Action, BoxView, EntSnap, MeSnap, ProfessionId, S2C, SelfState, DamageCause } from '../../shared/protocol';
+import { moveCircle } from '../../shared/physics';
+import { footSpeed } from '../../shared/movement';
+import { PLAYER_RADIUS } from '../../shared/constants';
+import { BAL } from './config';
+import { SimCore, SimWorld, SimEvent, Character, Environment, r1, clamp } from './core';
+import { initContainers, containersNear, rollLoot, checkReach, resolveBox, boxView, createDrop } from './LootSystem';
+import { totalWeight, maxWeight, slotCount, takeFromInv, addStack, capacityFor, moveSlot, splitStack, boxAdd, boxWeight, itemWeight } from './InventorySystem';
+import { tickSurvival, updateDerived, updateIndoor, maxHp, maxStamina, addInfection, addBleed } from './SurvivalSystem';
+import { addXp, moveXp, skillView, profLevel, lvBonus } from './ProgressionSystem';
+import { equip, unequip, setQuick, selectQuick, useItem, attack, initTargets, tickTargets } from './EquipmentSystem';
+import { startCraft } from './CraftingSystem';
+import { initVehicles, tickVehicles, enterVehicle, exitVehicle, switchSeat, refuel, repairVehicle, horn, vehicleSelf, vehicleFlags, leaveSeat } from './VehicleSystem';
+import { applyDamage } from './DamageSystem';
+import { canSpawn as canSpawnFn, spawn as spawnFn } from './RespawnSystem';
+import { ITEMS } from '../data';
+
+export interface SimInput { seq: number; mx: number; my: number; run: boolean; aim: number; thr?: number; steer?: number; brake?: boolean }
+export type { SimEvent };
+
+const SELF_MIN_INTERVAL = 0.2; // 최대 5Hz
+const VEH_SELF_INTERVAL = 0.5;
+
+export class GameSim {
+  readonly core: SimCore;
+  readonly vehicleInit: { created: number; skipped: number };
+
+  constructor(world: SimWorld, opts: { seed: number; practice: boolean; now: () => number }) {
+    this.core = new SimCore(world, opts.seed, opts.practice, opts.now);
+    initContainers(this.core);
+    this.vehicleInit = initVehicles(this.core);
+    initTargets(this.core);
+  }
+
+  /** Phase 3 재난이 덮어쓸 환경 함수 */
+  setEnvironment(env: Partial<Environment>) { Object.assign(this.core.env, env); }
+
+  // ================= 캐릭터 수명주기 =================
+  spawn(pid: number, name: string, region: string, profession: ProfessionId) { return spawnFn(this.core, pid, name, region, profession); }
+  canSpawn(pid: number) { return canSpawnFn(this.core, pid); }
+  hasCharacter(pid: number) { return this.core.chars.has(pid); }
+  isAlive(pid: number) { return !!this.core.chars.get(pid)?.alive; }
+
+  /** 방 퇴장: 소지품은 떨어뜨리고 캐릭터 삭제 */
+  remove(pid: number) {
+    const c = this.core.chars.get(pid);
+    if (!c) return;
+    if (c.alive) {
+      if (c.vehicle !== null) leaveSeat(this.core, c, true);
+      const items = [...c.inv.filter(Boolean), ...Object.values(c.equip).filter(Boolean)] as any[];
+      createDrop(this.core, c.x, c.y, `${c.name}의 물건`, items);
+    }
+    this.core.chars.delete(pid);
+  }
+
+  /** 끊김: 숨김·정지, 생존 감소는 50%로 계속. 차량에서는 내린다(하차 지점이 없으면 좌석 유지, 운전 입력은 브레이크) */
+  setConnected(pid: number, connected: boolean) {
+    const c = this.core.chars.get(pid);
+    if (!c) return;
+    c.connected = connected;
+    c.running = false; c.moving = false; c.m = 0;
+    if (!connected) {
+      c.job = null;
+      if (c.openBox) { c.openBox = null; c.boxClosedPending = true; }
+      if (c.vehicle !== null) {
+        c.ctl = { thr: 0, steer: 0, brake: true };
+        const r = exitVehicle(this.core, c);
+        if (!r.ok) { /* 달리는 중이면 다음 틱들에서 차가 멈춘 뒤 tick 에서 하차 재시도 */ }
+      }
+    } else {
+      c.dirty = true; c.boxVer = -1;
+    }
+  }
+
+  // ================= 틱 =================
+  applyInput(pid: number, inp: SimInput, dt: number) {
+    const c = this.core.chars.get(pid);
+    if (!c || !c.alive || !c.connected) return;
+    if (Number.isFinite(inp.aim)) c.a = inp.aim;
+    c.gotInput = true;
+    if (c.vehicle !== null) {
+      if (c.seat === 0) c.ctl = { thr: clamp(Number(inp.thr) || 0, -1, 1), steer: clamp(Number(inp.steer) || 0, -1, 1), brake: !!inp.brake };
+      return; // 승객 입력은 무시
+    }
+    let mx = Number(inp.mx) || 0, my = Number(inp.my) || 0;
+    const len = Math.hypot(mx, my);
+    if (len > 1) { mx /= len; my /= len; }
+    if (len < 0.01) { c.moving = false; c.running = false; c.m = 0; return; }
+    const tile = this.core.get(Math.floor(c.x), Math.floor(c.y));
+    const runOk = inp.run && c.canRun;
+    const sp = footSpeed(!!inp.run, c.canRun, c.sm, tile);
+    const r = moveCircle(this.core.get, c.x, c.y, mx * sp * dt, my * sp * dt, PLAYER_RADIUS, 'walk');
+    const moved = Math.hypot(r.x - c.x, r.y - c.y);
+    c.x = r.x; c.y = r.y;
+    c.moving = moved > 0.005;
+    c.running = c.moving && runOk;
+    c.m = !c.moving ? 0 : c.running ? 2 : 1;
+    if (c.job && Math.hypot(c.x - c.job.sx, c.y - c.job.sy) > 0.6) { this.core.toast(pid, `${c.job.label} 취소됨 (이동)`); c.job = null; c.dirty = true; }
+    moveXp(this.core, c, moved, c.running);
+  }
+
+  tick(dt: number) {
+    const core = this.core;
+    tickVehicles(core, dt);
+    for (const c of core.chars.values()) {
+      if (!c.alive) continue;
+      if (!c.gotInput || c.vehicle !== null) { c.moving = false; c.running = false; c.m = 0; }
+      c.gotInput = false;
+      if (c.vehicle === null) updateIndoor(core, c);
+      tickSurvival(core, c, dt);
+      if (!c.alive) continue;
+      // 끊긴 채 차량에 남은 경우: 정차하면 하차
+      if (!c.connected && c.vehicle !== null) exitVehicle(core, c);
+      // 작업 진행
+      if (c.job) {
+        c.job.left -= dt;
+        if (c.job.left <= 0) { const j = c.job; c.job = null; c.dirty = true; j.done(); }
+      }
+      // 열린 상자 유효성
+      if (c.openBox && checkReach(core, c, c.openBox)) { c.openBox = null; c.boxClosedPending = true; }
+    }
+    tickTargets(core);
+    // 만료된 빈 드롭 정리
+    const now = core.now();
+    for (const [id, d] of core.drops) if (!d.items.length || now > d.expireAt) core.drops.delete(id);
+  }
+
+  // ================= 행동 =================
+  handleAction(pid: number, a: Action): { ok: boolean; msg?: string } {
+    const core = this.core;
+    const c = core.chars.get(pid);
+    if (!c) return { ok: false, msg: '캐릭터가 없습니다' };
+    if (!c.alive) return { ok: false, msg: '사망 상태입니다' };
+    if (!a || typeof a !== 'object') return { ok: false, msg: '잘못된 요청' };
+    switch (a.k) {
+      case 'search': return this.search(c, a.box);
+      case 'closeBox': if (c.openBox) { c.openBox = null; c.boxClosedPending = true; } return { ok: true };
+      case 'take': return this.take(c, a.box, a.uid, a.q, a.slot);
+      case 'takeAll': return this.takeAll(c, a.box);
+      case 'put': return this.put(c, a.box, a.uid, a.q);
+      case 'use': return useItem(core, c, a.uid);
+      case 'drop': return this.drop(c, a.uid, a.q);
+      case 'split': return splitStack(core, c, a.uid, a.q);
+      case 'move': return moveSlot(core, c, a.uid, a.slot);
+      case 'equip': return equip(core, c, a.uid);
+      case 'unequip': return unequip(core, c, a.part);
+      case 'setQuick': return setQuick(core, c, a.q, a.uid);
+      case 'selectQuick': return selectQuick(core, c, a.q);
+      case 'craft': return startCraft(core, c, a.recipe);
+      case 'cancelJob': if (c.job) { c.job = null; c.dirty = true; } return { ok: true };
+      case 'enterVehicle': return enterVehicle(core, c, a.vehicle, a.seat);
+      case 'exitVehicle': return exitVehicle(core, c);
+      case 'switchSeat': return switchSeat(core, c, a.seat);
+      case 'refuel': return refuel(core, c, a.vehicle);
+      case 'repairVehicle': return repairVehicle(core, c, a.vehicle);
+      case 'horn': return horn(core, c);
+      case 'attack': return attack(core, c, a.aim);
+      default: return { ok: false, msg: '알 수 없는 행동' };
+    }
+  }
+
+  private search(c: Character, ref: any): { ok: boolean; msg?: string } {
+    const core = this.core;
+    if (!ref || !['c', 'v', 'd'].includes(ref.t) || !Number.isFinite(ref.id)) return { ok: false, msg: '잘못된 대상' };
+    const why = checkReach(core, c, ref);
+    if (why) return { ok: false, msg: why };
+    if (c.job) return { ok: false, msg: '다른 작업 중입니다' };
+    const b = resolveBox(core, ref)!;
+    if (ref.t === 'c' && b.cont && !b.cont.items) {
+      const cont = b.cont;
+      const t = BAL.inventory.searchTime * Math.max(0.4, 1 - lvBonus(c, 'survival') * BAL.progression.effects.survivalSearchPerLv);
+      c.job = {
+        kind: 'search', label: `${cont.name} 조사`, left: t, total: t, sx: c.x, sy: c.y,
+        done: () => {
+          if (checkReach(core, c, ref)) return;
+          if (!cont.items) {
+            cont.items = rollLoot(core, cont, c);
+            cont.searched = true; cont.ver++;
+            core.containersOpened++;
+            // 생존 경험치: 처음 조사한 사람만, 내용물이 있을 때만
+            if (cont.items.length) addXp(core, c, 'survival', BAL.progression.xp.search, `search:${cont.btype}`);
+            core.fx(cont.x, cont.y, 'loot', { id: cont.id });
+          }
+          this.openFor(c, ref);
+        },
+      };
+      c.dirty = true;
+      return { ok: true };
+    }
+    this.openFor(c, ref);
+    return { ok: true };
+  }
+
+  private openFor(c: Character, ref: any) { c.openBox = { t: ref.t, id: ref.id }; c.boxVer = -1; c.boxClosedPending = false; }
+
+  private take(c: Character, ref: any, uid: number, q?: number, slot?: number): { ok: boolean; msg?: string } {
+    const core = this.core;
+    if (!c.openBox || c.openBox.t !== ref?.t || c.openBox.id !== ref?.id) return { ok: false, msg: '열린 상자가 아닙니다' };
+    const why = checkReach(core, c, ref);
+    if (why) return { ok: false, msg: why };
+    const b = resolveBox(core, ref)!;
+    const i = b.items.findIndex(s => s.uid === uid);
+    if (i < 0) return { ok: false, msg: '이미 누군가 가져갔습니다' };
+    const s = b.items[i];
+    const want = clamp(Math.floor(q ?? s.q), 1, s.q);
+    const n = Math.min(want, capacityFor(c, s.id));
+    if (n <= 0) return { ok: false, msg: capacityFor(c, s.id, true) > 0 ? '너무 무겁습니다' : '가방에 빈 칸이 없습니다' };
+    // 원자적 이동: 상자에서 떼어 낸 수량만 인벤토리에 넣는다
+    let moving;
+    if (n === s.q) { b.items.splice(i, 1); moving = s; } else { s.q -= n; moving = { uid: core.uid(), id: s.id, q: n, ...(s.d !== undefined ? { d: s.d } : {}) }; }
+    const left = addStack(core, c, moving, slot);
+    if (left > 0) boxAdd(b.items, { ...moving, uid: core.uid(), q: left }); // 이론상 0 (capacityFor 로 보장)
+    b.bump();
+    return { ok: true };
+  }
+
+  private takeAll(c: Character, ref: any): { ok: boolean; msg?: string } {
+    if (!c.openBox || c.openBox.t !== ref?.t || c.openBox.id !== ref?.id) return { ok: false, msg: '열린 상자가 아닙니다' };
+    const b = resolveBox(this.core, ref);
+    if (!b) return { ok: false, msg: '대상이 없습니다' };
+    let took = 0, last: string | undefined;
+    for (const s of [...b.items]) { const r = this.take(c, ref, s.uid); if (r.ok) took++; else last = r.msg; }
+    return took ? { ok: true, msg: last } : { ok: false, msg: last ?? '가져갈 물건이 없습니다' };
+  }
+
+  private put(c: Character, ref: any, uid: number, q?: number): { ok: boolean; msg?: string } {
+    const core = this.core;
+    if (!c.openBox || c.openBox.t !== ref?.t || c.openBox.id !== ref?.id) return { ok: false, msg: '열린 상자가 아닙니다' };
+    const why = checkReach(core, c, ref);
+    if (why) return { ok: false, msg: why };
+    const b = resolveBox(core, ref)!;
+    const idx = c.inv.findIndex(s => s?.uid === uid);
+    if (idx < 0) return { ok: false, msg: '인벤토리에 없는 아이템' };
+    const src = c.inv[idx]!;
+    let n = clamp(Math.floor(q ?? src.q), 1, src.q);
+    if (b.maxWeight !== null) {
+      const w = ITEMS[src.id]?.w ?? 0;
+      const room = w > 0 ? Math.floor((b.maxWeight - boxWeight(b.items)) / w + 1e-9) : n;
+      n = Math.min(n, room);
+      if (n <= 0) return { ok: false, msg: '트렁크가 가득 찼습니다' };
+    }
+    const st = takeFromInv(core, c, uid, n)!;
+    for (let k = 0; k < 6; k++) if (c.quick[k] === uid && !c.inv.some(s => s?.uid === uid)) c.quick[k] = null;
+    boxAdd(b.items, st);
+    b.bump();
+    return { ok: true };
+  }
+
+  private drop(c: Character, uid: number, q?: number): { ok: boolean; msg?: string } {
+    const core = this.core;
+    const st = takeFromInv(core, c, uid, q);
+    if (!st) return { ok: false, msg: '인벤토리에 없는 아이템' };
+    for (let k = 0; k < 6; k++) if (c.quick[k] === uid && !c.inv.some(s => s?.uid === uid)) c.quick[k] = null;
+    createDrop(core, c.x, c.y, `${c.name}이(가) 버린 물건`, [st]);
+    updateDerived(core, c);
+    return { ok: true };
+  }
+
+  // ================= Phase 3·4 인터페이스 =================
+  damage(pid: number, amount: number, cause: DamageCause, attacker?: number) { const c = this.core.chars.get(pid); return c ? applyDamage(this.core, c, amount, cause, { attacker }) : 0; }
+  addInfection(pid: number, amount: number) { const c = this.core.chars.get(pid); if (c) addInfection(c, amount); }
+  addBleed(pid: number, rate: number) { const c = this.core.chars.get(pid); if (c) addBleed(c, rate); }
+
+  // ================= 동기화 =================
+  me(pid: number): Pick<MeSnap, 'x' | 'y' | 'alive' | 'st' | 'sm' | 'cr' | 'veh'> | null {
+    const c = this.core.chars.get(pid);
+    if (!c) return null;
+    return {
+      x: Math.round(c.x * 100) / 100, y: Math.round(c.y * 100) / 100, alive: c.alive,
+      st: {
+        hp: Math.round(c.hp), maxHp: maxHp(c), food: Math.round(c.food), water: Math.round(c.water), stamina: Math.round(c.stamina), maxStamina: maxStamina(c),
+        temp: r1(c.temp), fatigue: Math.round(c.fatigue), bleed: Math.round(c.bleed * 100) / 100, infection: Math.round(c.infection),
+      },
+      sm: c.sm, cr: c.canRun, veh: c.vehicle,
+    };
+  }
+
+  playerView(pid: number): Omit<EntSnap, 'n'> | null {
+    const c = this.core.chars.get(pid);
+    if (!c || !c.connected) return null;
+    const e = c.equip;
+    return {
+      i: pid, k: 'p', x: Math.round(c.x * 100) / 100, y: Math.round(c.y * 100) / 100, a: Math.round(c.a * 100) / 100, m: c.alive ? c.m : 0,
+      pr: c.prof.id, eq: `${e.weapon?.id ?? ''}|${e.body?.id ?? ''}|${e.head?.id ?? ''}|${e.bag ? 1 : ''}`,
+      ...(c.vehicle !== null ? { v: c.vehicle } : {}), st: c.alive ? 0 : 1,
+    };
+  }
+
+  worldEntsNear(x: number, y: number, r: number): EntSnap[] {
+    const core = this.core;
+    const out: EntSnap[] = [];
+    for (const v of core.vehicles.values()) {
+      if (Math.abs(v.st.x - x) > r || Math.abs(v.st.y - y) > r) continue;
+      const oc = v.seats.filter((p): p is number => p !== null);
+      out.push({ i: v.id, k: 'v', x: Math.round(v.st.x * 100) / 100, y: Math.round(v.st.y * 100) / 100, a: Math.round(v.st.a * 100) / 100, s: v.def.id, sp: r1(v.st.v), h: Math.round((v.hp / v.hpMax) * 100), f: vehicleFlags(core, v), ...(v.seats[0] !== null ? { dr: v.seats[0]! } : {}), ...(oc.length ? { oc } : {}) });
+    }
+    for (const c of containersNear(core, x, y, r)) out.push({ i: c.id, k: 'c', x: c.x, y: c.y, s: c.kind, f: (c.searched ? 1 : 0) | (c.items && !c.items.length ? 2 : 0) });
+    for (const d of core.drops.values()) if (Math.abs(d.x - x) <= r && Math.abs(d.y - y) <= r) out.push({ i: d.id, k: 'd', x: Math.round(d.x * 100) / 100, y: Math.round(d.y * 100) / 100, n: d.name, f: d.items.length ? 0 : 2 });
+    for (const t of core.targets) if (Math.abs(t.x - x) <= r && Math.abs(t.y - y) <= r) out.push({ i: t.id, k: 't', x: t.x, y: t.y, h: Math.round((t.hp / t.maxHp) * 100) });
+    return out;
+  }
+
+  takeSelf(pid: number): SelfState | null {
+    const c = this.core.chars.get(pid);
+    if (!c) return null;
+    const now = this.core.now();
+    const vehDue = c.vehicle !== null && now - c.lastVehSelfAt >= VEH_SELF_INTERVAL;
+    const jobDue = !!c.job && now - c.lastSelfAt >= 0.5;
+    if (!(c.dirty || vehDue || jobDue) || now - c.lastSelfAt < SELF_MIN_INTERVAL) return null;
+    c.dirty = false; c.lastSelfAt = now; if (c.vehicle !== null) c.lastVehSelfAt = now;
+    return this.selfState(c);
+  }
+
+  /** 강제로 현재 상태 (재접속 직후 등) */
+  selfNow(pid: number): SelfState | null { const c = this.core.chars.get(pid); return c ? this.selfState(c) : null; }
+
+  private selfState(c: Character): SelfState {
+    return {
+      prof: c.prof.id, profLv: profLevel(c), skills: skillView(c),
+      inv: c.inv.map(s => (s ? { ...s } : null)), slots: slotCount(c), weight: totalWeight(c), maxWeight: maxWeight(c),
+      equip: { weapon: cp(c.equip.weapon), body: cp(c.equip.body), head: cp(c.equip.head), bag: cp(c.equip.bag) },
+      quick: [...c.quick], sel: c.sel,
+      buffs: c.buffs.map(b => ({ type: b.type, left: Math.round(b.left), v: b.v, src: b.src })),
+      status: [...c.status], alive: c.alive, respawnAt: c.respawnAt, death: c.death,
+      vehicle: vehicleSelf(this.core, c),
+      job: c.job ? { kind: c.job.kind, label: c.job.label, left: r1(Math.max(0, c.job.left)), total: r1(c.job.total) } : null,
+    };
+  }
+
+  takeBox(pid: number): BoxView | 'closed' | null {
+    const c = this.core.chars.get(pid);
+    if (!c) return null;
+    if (c.boxClosedPending) { c.boxClosedPending = false; c.boxVer = -1; if (!c.openBox) return 'closed'; }
+    if (!c.openBox) return null;
+    const b = resolveBox(this.core, c.openBox);
+    if (!b) { c.openBox = null; return 'closed'; }
+    if (b.ver() === c.boxVer) return null;
+    c.boxVer = b.ver();
+    return boxView(this.core, c.openBox);
+  }
+
+  drainEvents(): SimEvent[] { const e = this.core.events; this.core.events = []; return e as SimEvent[]; }
+
+  stats() { return { vehicles: this.core.vehicles.size, containersOpened: this.core.containersOpened, drops: this.core.drops.size, chars: this.core.chars.size }; }
+}
+
+const cp = <T>(s: T | null): T | null => (s ? { ...(s as any) } : null);
+export { itemWeight };

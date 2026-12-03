@@ -1,0 +1,17 @@
+{
+  "_note": "NPC 정의. ai: zombie/raider/armed/civilian/survivor/merchant/medic/rescuer/monster. speed=타일/초, sight=시야(타일).",
+  "npcs": [
+    { "id": "zombie",   "name": "감염자",       "ai": "zombie",   "hp": 40,  "speed": 2.1, "nightSpeed": 3.0, "dmg": 8,  "range": 0.9, "cd": 1.1, "sight": 9,  "nightSight": 13, "infect": 7, "kind": "z", "drops": [["cloth", 3, 1, 1], ["water", 1, 1, 1], ["snack", 1, 1, 1]] },
+    { "id": "runner",   "name": "질주 감염자",  "ai": "zombie",   "hp": 28,  "speed": 3.6, "nightSpeed": 4.6, "dmg": 6,  "range": 0.9, "cd": 0.8, "sight": 11, "nightSight": 15, "infect": 6, "kind": "z", "drops": [["cloth", 2, 1, 1]] },
+    { "id": "brute",    "name": "변이 감염자",  "ai": "zombie",   "hp": 160, "speed": 1.8, "nightSpeed": 2.4, "dmg": 22, "range": 1.2, "cd": 1.6, "sight": 9,  "nightSight": 12, "infect": 12, "kind": "z", "drops": [["firstaid", 1, 1, 1], ["scrap", 2, 1, 2]] },
+    { "id": "raider",   "name": "약탈자",       "ai": "raider",   "hp": 60,  "speed": 3.0, "dmg": 11, "range": 1.3, "cd": 0.8, "sight": 12, "kind": "n", "hostile": true, "gun": 0.25, "gunDmg": 14, "gunRange": 10, "drops": [["pipe", 1, 1, 1], ["ammo_9mm", 1.5, 3, 8], ["canned", 2, 1, 2], ["water", 2, 1, 1], ["bandage", 1.5, 1, 2], ["pistol", 0.25, 1, 1]] },
+    { "id": "armed",    "name": "무장 집단원",  "ai": "armed",    "hp": 120, "speed": 2.8, "dmg": 14, "range": 1.3, "cd": 0.7, "sight": 16, "kind": "n", "hostile": true, "gun": 1, "gunDmg": 16, "gunRange": 15, "armor": 0.25, "drops": [["ammo_556", 3, 8, 20], ["ammo_9mm", 2, 6, 12], ["firstaid", 1, 1, 1], ["bulletproof", 0.3, 1, 1], ["rifle", 0.15, 1, 1], ["helmet", 0.4, 1, 1]] },
+    { "id": "rioter",   "name": "폭도",         "ai": "raider",   "hp": 45,  "speed": 3.2, "dmg": 9,  "range": 1.3, "cd": 0.7, "sight": 10, "kind": "n", "hostile": true, "gun": 0, "drops": [["bat", 1, 1, 1], ["bottle", 2, 1, 2], ["snack", 1, 1, 1]] },
+    { "id": "monster",  "name": "정체불명의 괴생명체", "ai": "monster", "hp": 900, "speed": 2.6, "nightSpeed": 3.4, "dmg": 35, "range": 1.8, "cd": 1.4, "sight": 16, "nightSight": 20, "infect": 0, "kind": "z", "radius": 0.9, "drops": [["antiviral", 2, 1, 1], ["electronics", 2, 2, 4]] },
+    { "id": "civilian", "name": "시민",         "ai": "civilian", "hp": 30,  "speed": 2.6, "sight": 8, "kind": "n", "drops": [["water", 1, 1, 1], ["snack", 1, 1, 1]] },
+    { "id": "survivor", "name": "생존자",       "ai": "survivor", "hp": 60,  "speed": 2.6, "sight": 8, "kind": "n", "drops": [] },
+    { "id": "merchant", "name": "상인",         "ai": "merchant", "hp": 80,  "speed": 0,   "sight": 6, "kind": "n", "drops": [] },
+    { "id": "medic",    "name": "의료진",       "ai": "medic",    "hp": 60,  "speed": 2.2, "sight": 6, "kind": "n", "drops": [] },
+    { "id": "rescuer",  "name": "구조대원",     "ai": "rescuer",  "hp": 90,  "speed": 2.8, "sight": 8, "kind": "n", "drops": [] }
+  ]
+}

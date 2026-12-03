@@ -1,0 +1,23 @@
+{
+  "_note": "차량 정의. speed=최고속도(타일/초), fuelUse=타일당 연료(L), offroad=비포장 적응력(0~1), trunk=적재량(kg). 수치는 게임 밸런스 값.",
+  "vehicles": [
+    { "id": "compact",   "name": "경차",     "speed": 13, "accel": 7,  "turn": 2.8, "fuelMax": 35, "fuelUse": 0.025, "hp": 70,  "trunk": 15,  "seats": 2, "offroad": 0.35, "len": 1.5, "wid": 0.85, "color": "#7b8a8b", "mode": "drive" },
+    { "id": "sedan",     "name": "승용차",   "speed": 16, "accel": 8,  "turn": 2.5, "fuelMax": 50, "fuelUse": 0.035, "hp": 100, "trunk": 30,  "seats": 4, "offroad": 0.4,  "len": 1.9, "wid": 0.95, "color": "#5b6770", "mode": "drive" },
+    { "id": "suv",       "name": "SUV",      "speed": 15, "accel": 7.5,"turn": 2.3, "fuelMax": 65, "fuelUse": 0.045, "hp": 140, "trunk": 45,  "seats": 5, "offroad": 0.85, "len": 2.0, "wid": 1.05, "color": "#3f4a3c", "mode": "drive" },
+    { "id": "motorbike", "name": "오토바이", "speed": 18, "accel": 11, "turn": 3.4, "fuelMax": 15, "fuelUse": 0.018, "hp": 45,  "trunk": 6,   "seats": 2, "offroad": 0.7,  "len": 1.1, "wid": 0.45, "color": "#8a3b2a", "mode": "drive" },
+    { "id": "truck",     "name": "화물트럭", "speed": 11, "accel": 4,  "turn": 1.6, "fuelMax": 120,"fuelUse": 0.07,  "hp": 220, "trunk": 150, "seats": 3, "offroad": 0.5,  "len": 2.8, "wid": 1.2,  "color": "#6a5a3a", "mode": "drive" },
+    { "id": "police",    "name": "경찰차",   "speed": 17, "accel": 9,  "turn": 2.6, "fuelMax": 55, "fuelUse": 0.04,  "hp": 130, "trunk": 25,  "seats": 4, "offroad": 0.45, "len": 1.9, "wid": 0.95, "color": "#d9dde0", "mode": "drive", "loot": ["baton", "ammo_9mm"] },
+    { "id": "ambulance", "name": "구급차",   "speed": 14, "accel": 6,  "turn": 2.1, "fuelMax": 70, "fuelUse": 0.05,  "hp": 150, "trunk": 40,  "seats": 4, "offroad": 0.45, "len": 2.3, "wid": 1.1,  "color": "#e8e4d8", "mode": "drive", "loot": ["firstaid", "bandage"] },
+    { "id": "military",  "name": "군용 차량", "speed": 14, "accel": 6.5,"turn": 2.0, "fuelMax": 90, "fuelUse": 0.06,  "hp": 300, "trunk": 70,  "seats": 6, "offroad": 1.0,  "len": 2.4, "wid": 1.2,  "color": "#4b5236", "mode": "drive", "loot": ["ammo_556", "canned"] },
+    { "id": "boat",      "name": "소형 선박", "speed": 12, "accel": 4,  "turn": 1.5, "fuelMax": 80, "fuelUse": 0.03,  "hp": 160, "trunk": 60,  "seats": 6, "offroad": 0,    "len": 2.6, "wid": 1.2,  "color": "#c4b79a", "mode": "boat" }
+  ],
+  "spawn": {
+    "road": { "compact": 3, "sedan": 6, "suv": 3, "motorbike": 2, "truck": 1.5 },
+    "highway": { "sedan": 5, "suv": 3, "truck": 3, "compact": 1 },
+    "police": { "police": 1 },
+    "hospital": { "ambulance": 1 },
+    "military": { "military": 1 },
+    "port": { "boat": 1 },
+    "gas": { "sedan": 2, "suv": 1, "truck": 1, "motorbike": 1 }
+  }
+}

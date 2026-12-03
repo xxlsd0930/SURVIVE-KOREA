@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>SURVIVE KOREA — 개발자용 Map Viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 13px/1.4 'Noto Sans KR', 'Malgun Gothic', sans-serif; overflow: hidden; }
+  #c { position: absolute; inset: 0; cursor: grab; }
+  #panel { position: absolute; top: 8px; left: 8px; width: 270px; max-height: calc(100% - 16px); overflow: auto; background: rgba(20,20,20,.92); border: 1px solid #444; padding: 10px; border-radius: 6px; }
+  #panel h1 { font-size: 14px; margin: 0 0 6px; color: #d9a640; }
+  #panel h2 { font-size: 12px; margin: 10px 0 4px; color: #aaa; border-bottom: 1px solid #333; }
+  label { display: block; cursor: pointer; }
+  #info { position: absolute; right: 8px; top: 8px; width: 300px; background: rgba(20,20,20,.92); border: 1px solid #444; padding: 8px; border-radius: 6px; white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; }
+  #attr { position: absolute; left: 8px; bottom: 6px; right: 8px; font-size: 11px; color: #999; background: rgba(0,0,0,.6); padding: 4px 8px; border-radius: 4px; }
+  .sw { display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: middle; }
+  .warn { color: #e0a040; font-size: 11px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel">
+  <h1>Map Viewer (전처리 결과)</h1>
+  <div id="status">불러오는 중…</div>
+  <h2>레이어</h2>
+  <label><input type="checkbox" data-l="tiles" checked> 게임 타일 (world/chunks)</label>
+  <label><input type="checkbox" data-l="generated" checked> <span class="sw" style="background:#e040e0"></span>generated 표시</label>
+  <label><input type="checkbox" data-l="provSrc"> 출처별 색 (OSM/NE/SGIS)</label>
+  <label><input type="checkbox" data-l="urban"> OSM 도시 토지이용</label>
+  <label><input type="checkbox" data-l="roads" checked> <span class="sw" style="background:#f0c040"></span>OSM 주요 도로 (벡터)</label>
+  <label><input type="checkbox" data-l="water" checked> <span class="sw" style="background:#40a0ff"></span>OSM 수계</label>
+  <label><input type="checkbox" data-l="density"> OSM 건물 밀도</label>
+  <label><input type="checkbox" data-l="pois"> <span class="sw" style="background:#ff6060"></span>OSM 시설(POI)</label>
+  <label><input type="checkbox" data-l="ne" checked> <span class="sw" style="background:#80ff80"></span>NE 해안선</label>
+  <label><input type="checkbox" data-l="sgis" checked> <span class="sw" style="background:#c080ff"></span>SGIS 경계</label>
+  <label><input type="checkbox" data-l="spawn" checked> <span class="sw" style="background:#fff"></span>출생 지역 (SGIS 기반)</label>
+  <label><input type="checkbox" data-l="game" checked> <span class="sw" style="background:#d9a640"></span>게임 지역(data/regions.json)</label>
+  <label><input type="checkbox" data-l="conn" checked> <span class="sw" style="background:#ff00ff"></span>generated 연결 도로</label>
+  <h2>경고</h2>
+  <div id="warn" class="warn"></div>
+</div>
+<div id="info">마우스를 지도 위에 올리세요</div>
+<div id="attr"></div>
+<script>
+const COLORS = ['#0b1a24','#16303d','#5b5440','#2b3524','#3a3a22','#1c2a1b','#2e2d26','#3d3b36','#2a2b2d','#232427','#3b3d40','#151515','#3a332c','#5a5650','#6b4a2a','#4a4038','#1d3d4f','#1a1715','#b5461a','#050505','#34353a','#4a3f33','#2f3033','#55594a','#2f2c2a','#29282a','#2a2b2d','#2c3330','#6d5a32'];
+const NAMES = ['깊은 바다','강/얕은 물','모래사장','풀밭','농경지','숲','산지','암벽','도로','고속도로','교량','터널','실내 바닥','벽','출입문','잔해','침수','불탄 땅','화재','균열','콘크리트','부두','활주로','철조망','급경사로','골목','차선','통제시설','바리케이드'];
+const ROADCLS = ['없음','motorway','trunk','primary','secondary','tertiary','minor','generated 연결'];
+const URBAN = ['없음','주거','상업','공업','공항'];
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const L = {}; document.querySelectorAll('[data-l]').forEach(cb => { L[cb.dataset.l] = cb.checked; cb.onchange = () => { L[cb.dataset.l] = cb.checked; draw(); }; });
+let meta = null, W = 0, H = 0, layers = null, baseImg = null, genImg = null, provImg = null, urbImg = null;
+const V = {}; // 벡터 레이어
+let cam = { x: 0, y: 0, z: 0.35 };
+const proj = { lon0: 125.9, lon1: 129.9, lat0: 33.0, lat1: 38.7 };
+const lx = lon => (lon - proj.lon0) / (proj.lon1 - proj.lon0) * W, ly = lat => (proj.lat1 - lat) / (proj.lat1 - proj.lat0) * H;
+
+async function getJSON(p) { try { const r = await fetch(p); return r.ok ? await r.json() : null; } catch { return null; } }
+async function getGz(p) {
+  const r = await fetch(p); if (!r.ok) return null;
+  const ds = r.body.pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(ds).arrayBuffer());
+}
+function makeImg(fn) {
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'), id = g.createImageData(W, H), d = id.data;
+  for (let i = 0; i < W * H; i++) { const col = fn(i); if (!col) continue; d[i*4] = col[0]; d[i*4+1] = col[1]; d[i*4+2] = col[2]; d[i*4+3] = col[3] ?? 255; }
+  g.putImageData(id, 0, 0); return c;
+}
+const rgb = h => [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)];
+async function load() {
+  const st = document.getElementById('status');
+  const manifest = await getJSON('/processed/manifest.json');
+  meta = await getJSON('/processed/world/meta.json');
+  if (!meta) { st.textContent = 'data/processed 가 없습니다. 먼저 node dist/tools/pipeline.js 를 실행하세요.'; return; }
+  W = meta.worldW; H = meta.worldH;
+  proj.lon0 = meta.projection.lon[0]; proj.lon1 = meta.projection.lon[1]; proj.lat0 = meta.projection.lat[0]; proj.lat1 = meta.projection.lat[1];
+  st.textContent = '월드 타일 압축 해제 중…';
+  const b = await getGz('/processed/world/chunks.bin.gz');
+  const C = meta.chunk, CX = meta.chunksX, CY = meta.chunksY, PER = C * C, NL = 5;
+  layers = Array.from({ length: NL }, () => new Uint8Array(W * H));
+  for (let cy = 0; cy < CY; cy++) for (let cx = 0; cx < CX; cx++) {
+    const base = 16 + (cy * CX + cx) * PER * NL;
+    for (let l = 0; l < NL; l++) for (let y = 0; y < C; y++) layers[l].set(b.subarray(base + l*PER + y*C, base + l*PER + y*C + C), (cy*C + y) * W + cx * C);
+  }
+  const pal = COLORS.map(h => rgb(h).map(v => Math.min(255, v * 2.2)));
+  baseImg = makeImg(i => pal[layers[0][i]] || [255, 0, 0]);
+  genImg = makeImg(i => layers[1][i] & 8 ? [230, 60, 230, 120] : null);
+  provImg = makeImg(i => { const p = layers[1][i]; return p & 1 ? [255, 200, 60, 90] : p & 4 ? [180, 120, 255, 70] : p & 2 ? [80, 220, 80, 60] : null; });
+  urbImg = makeImg(i => [null, [255,170,60,110], [255,80,80,110], [160,160,255,110], [255,255,255,110]][layers[2][i]]);
+  for (const k of ['roads', 'water', 'pois', 'ne_coastline', 'sgis_boundaries', 'buildings_density', 'generated', 'game_regions']) V[k] = await getJSON(`/processed/viewer/${k}.json`);
+  V.spawn = (await getJSON('/processed/regions.json'))?.regions || [];
+  document.getElementById('warn').textContent = (manifest?.warnings || []).join('\n') || '없음';
+  document.getElementById('attr').textContent = '출처: ' + [...new Set((manifest?.outputs || []).map(o => o.attribution).filter(Boolean))].join(' · ') + ' — generated(분홍) 표시 타일은 실제 데이터가 아닌 게임용 생성물';
+  const pc = meta.provenanceTileCounts;
+  st.innerHTML = `${W}×${H} 타일, OSM ${meta.hasOsm ? '✓' : '✗'} NE ${meta.hasNe ? '✓' : '✗'} SGIS ${meta.hasSgis ? '✓' : '✗'}<br>타일 수 osm ${pc.osm} / ne ${pc.ne} / sgis ${pc.sgis} / generated ${pc.generated}<br>연결 보정 ${meta.generatedConnectors.length}건`;
+  cam.x = W / 2; cam.y = H / 2; resize();
+}
+function resize() { cv.width = innerWidth; cv.height = innerHeight; draw(); }
+addEventListener('resize', resize);
+const toScreen = (x, y) => [(x - cam.x) * cam.z + cv.width / 2, (y - cam.y) * cam.z + cv.height / 2];
+function path(pts, close) { ctx.beginPath(); pts.forEach((p, i) => { const [sx, sy] = toScreen(lx(p[0]), ly(p[1])); i ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy); }); if (close) ctx.closePath(); }
+function draw() {
+  ctx.fillStyle = '#0a0a0a'; ctx.fillRect(0, 0, cv.width, cv.height);
+  if (!baseImg) return;
+  ctx.imageSmoothingEnabled = cam.z < 1;
+  const [ox, oy] = toScreen(0, 0);
+  const img = (im) => ctx.drawImage(im, ox, oy, W * cam.z, H * cam.z);
+  if (L.tiles) img(baseImg);
+  if (L.provSrc) img(provImg);
+  if (L.urban) img(urbImg);
+  if (L.generated) img(genImg);
+  if (L.density && V.buildings_density) {
+    const d = V.buildings_density, max = Math.max(1, ...d.counts);
+    for (let y = 0; y < d.h; y++) for (let x = 0; x < d.w; x++) { const c = d.counts[y * d.w + x]; if (!c) continue;
+      const [sx, sy] = toScreen(lx(d.lon0 + x * d.cell), ly(d.lat0 - y * d.cell)); const s = d.cell / (proj.lon1 - proj.lon0) * W * cam.z;
+      ctx.fillStyle = `rgba(255,120,0,${Math.min(0.8, 0.15 + Math.log(c) / Math.log(max))})`; ctx.fillRect(sx, sy, s + 1, s + 1); }
+  }
+  ctx.lineWidth = 1;
+  if (L.ne && V.ne_coastline) { ctx.strokeStyle = '#80ff80'; for (const l of V.ne_coastline) { path(l); ctx.stroke(); } }
+  if (L.sgis && V.sgis_boundaries) { ctx.strokeStyle = 'rgba(192,128,255,.8)'; for (const l of V.sgis_boundaries) { path(l, true); ctx.stroke(); } }
+  if (L.water && V.water) { ctx.strokeStyle = '#40a0ff'; for (const l of V.water) { path(l); ctx.stroke(); } }
+  if (L.roads && V.roads) for (const r of V.roads) { ctx.strokeStyle = r.c === 'motorway' ? '#ffd040' : r.c === 'trunk' ? '#f0a030' : '#c0b080'; ctx.lineWidth = r.c === 'motorway' ? 2 : 1; path(r.p); ctx.stroke(); }
+  ctx.lineWidth = 3;
+  if (L.conn && V.generated) { ctx.strokeStyle = '#ff00ff'; for (const g of V.generated) { ctx.beginPath(); ctx.moveTo(...toScreen(g.from[0], g.from[1])); ctx.lineTo(...toScreen(g.to[0], g.to[1])); ctx.stroke(); } }
+  ctx.font = '12px sans-serif';
+  if (L.pois && V.pois) { ctx.fillStyle = '#ff6060'; for (const p of V.pois) { const [sx, sy] = toScreen(lx(p[0]), ly(p[1])); ctx.fillRect(sx - 2, sy - 2, 4, 4); if (cam.z > 3) ctx.fillText(`${p[2]} ${p[3]}`, sx + 4, sy); } }
+  if (L.spawn) for (const r of V.spawn) { const [sx, sy] = toScreen(lx(r.lon), ly(r.lat)); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(sx, sy, 3, 0, 7); ctx.fill(); ctx.fillText(r.name.endsWith(r.type) ? r.name : `${r.name}(${r.type})`, sx + 5, sy - 3); }
+  if (L.game && V.game_regions) for (const r of V.game_regions) { const [sx, sy] = toScreen(lx(r.lon), ly(r.lat)); ctx.strokeStyle = '#d9a640'; ctx.lineWidth = 2; ctx.strokeRect(sx - 4, sy - 4, 8, 8); ctx.fillStyle = '#d9a640'; ctx.fillText(r.name, sx + 6, sy + 12); }
+}
+let drag = null;
+cv.onmousedown = e => { drag = [e.clientX, e.clientY, cam.x, cam.y]; cv.style.cursor = 'grabbing'; };
+addEventListener('mouseup', () => { drag = null; cv.style.cursor = 'grab'; });
+cv.onmousemove = e => {
+  if (drag) { cam.x = drag[2] - (e.clientX - drag[0]) / cam.z; cam.y = drag[3] - (e.clientY - drag[1]) / cam.z; draw(); }
+  if (!layers) return;
+  const tx = Math.floor((e.clientX - cv.width / 2) / cam.z + cam.x), ty = Math.floor((e.clientY - cv.height / 2) / cam.z + cam.y);
+  if (tx < 0 || ty < 0 || tx >= W || ty >= H) return;
+  const i = ty * W + tx, p = layers[1][i];
+  const lon = proj.lon0 + (tx + .5) / W * (proj.lon1 - proj.lon0), lat = proj.lat1 - (ty + .5) / H * (proj.lat1 - proj.lat0);
+  const src = [p & 1 && 'OSM', p & 2 && 'NE', p & 4 && 'SGIS', p & 8 && 'generated'].filter(Boolean).join('+') || '-';
+  document.getElementById('info').textContent = `타일 (${tx}, ${ty})  청크 ${Math.floor(tx / 32)},${Math.floor(ty / 32)}\n경위도 ${lon.toFixed(5)}, ${lat.toFixed(5)}\n지형 ${NAMES[layers[0][i]] ?? layers[0][i]}\n출처 ${src}\n도시 ${URBAN[layers[2][i]]}  도로 ${ROADCLS[layers[3][i]]}\n추정 표고 ${layers[4][i] * 10}m (generated)\n줌 ${cam.z.toFixed(2)}`;
+};
+cv.onwheel = e => { e.preventDefault(); const f = e.deltaY < 0 ? 1.25 : 0.8;
+  const mx = (e.clientX - cv.width / 2) / cam.z + cam.x, my = (e.clientY - cv.height / 2) / cam.z + cam.y;
+  cam.z = Math.max(0.15, Math.min(24, cam.z * f)); cam.x = mx - (e.clientX - cv.width / 2) / cam.z; cam.y = my - (e.clientY - cv.height / 2) / cam.z; draw(); };
+load();
+</script>
+</body>
+</html>

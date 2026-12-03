@@ -1,0 +1,94 @@
+{
+ "_note": "실제 OSM 도로 래스터 기반 경로(게임 도시 격자 적용 전). min_flat7_5 = 경로 길이/7.5타일/초, min_byRoadType = 도로 종류별 driveMul 반영",
+ "vehicleTilesPerSec": 7.5,
+ "rows": [
+  {
+   "from": "남양주",
+   "to": "서울",
+   "connected": true,
+   "pathTiles": 130,
+   "pathKmGame": 25,
+   "min_flat7_5": 0.3,
+   "min_byRoadType": 0.3,
+   "goal": "1~2분",
+   "calcMs": 65
+  },
+  {
+   "from": "대전",
+   "to": "서울",
+   "connected": true,
+   "pathTiles": 821,
+   "pathKmGame": 156,
+   "min_flat7_5": 1.8,
+   "min_byRoadType": 1.9,
+   "goal": "2~3분",
+   "calcMs": 570
+  },
+  {
+   "from": "대구",
+   "to": "서울",
+   "connected": true,
+   "pathTiles": 1412,
+   "pathKmGame": 268,
+   "min_flat7_5": 3.1,
+   "min_byRoadType": 3.2,
+   "goal": "3~4분",
+   "calcMs": 1115
+  },
+  {
+   "from": "부산",
+   "to": "서울",
+   "connected": true,
+   "pathTiles": 1927,
+   "pathKmGame": 366,
+   "min_flat7_5": 4.3,
+   "min_byRoadType": 4.4,
+   "goal": "4~6분",
+   "calcMs": 998
+  },
+  {
+   "from": "광주",
+   "to": "서울",
+   "connected": true,
+   "pathTiles": 1567,
+   "pathKmGame": 298,
+   "min_flat7_5": 3.5,
+   "min_byRoadType": 3.5,
+   "goal": "-",
+   "calcMs": 733
+  },
+  {
+   "from": "강릉",
+   "to": "서울",
+   "connected": true,
+   "pathTiles": 1039,
+   "pathKmGame": 197,
+   "min_flat7_5": 2.3,
+   "min_byRoadType": 2.5,
+   "goal": "-",
+   "calcMs": 306
+  },
+  {
+   "from": "목포",
+   "to": "서울",
+   "connected": true,
+   "pathTiles": 1805,
+   "pathKmGame": 343,
+   "min_flat7_5": 4,
+   "min_byRoadType": 4.1,
+   "goal": "-",
+   "calcMs": 777
+  },
+  {
+   "from": "제주",
+   "to": "서울",
+   "connected": false,
+   "pathTiles": null,
+   "pathKmGame": null,
+   "min_flat7_5": null,
+   "min_byRoadType": null,
+   "goal": "해상 이동 필요",
+   "calcMs": 37
+  }
+ ]
+}

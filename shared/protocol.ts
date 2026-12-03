@@ -1,0 +1,213 @@
+// 네트워크 프로토콜 (JSON over WebSocket) — Phase 1 + Phase 2.
+// 서버 권한 구조: 클라이언트는 "입력"과 "행동 의도"만 보내고, 위치·생존 상태·아이템·경험치·차량 상태는 서버가 결정한다.
+// 이후 Phase(재난/악명/보스)는 이 파일에 메시지를 추가하는 방식으로 확장한다.
+
+export type RoomMode = 'multi' | 'friends' | 'practice';
+export type RoomPhase = 'generating' | 'lobby' | 'countdown' | 'playing' | 'ended';
+
+export interface Profile { guestId: string; guestKey: string; name: string }
+
+export interface RoomInfo {
+  id: string; name: string; mode: RoomMode; isPublic: boolean;
+  code?: string; // 비공개/친구 방 코드 (방 참가자에게만 전달)
+  players: number; max: number; phase: RoomPhase; minPlayers: number;
+  /** 게임 시작 후 신규 난입이 가능한 남은 초 (null = 제한 없음/게임 전). 기존 플레이어 재접속은 별도 */
+  joinLeft?: number | null;
+}
+
+export interface LobbyPlayer {
+  id: number; name: string; ready: boolean; connected: boolean; host: boolean;
+  /** 악명 등급 — Phase 4 구현 전까지 항상 null */
+  notoriety: string | null;
+  ping: number;
+}
+
+// =====================================================================
+// Phase 2 공통 타입
+// =====================================================================
+
+export type ProfessionId = 'soldier' | 'police' | 'doctor' | 'mechanic' | 'firefighter' | 'athlete' | 'farmer' | 'courier' | 'engineer' | 'unemployed';
+/** 숙련도 7종 (Lv 1~5). Phase 3 이후 행동이 추가되면 여기에 늘린다 */
+export type SkillId = 'endurance' | 'survival' | 'crafting' | 'driving' | 'mechanics' | 'medicine' | 'combat';
+
+/** 아이템 스택. uid는 서버가 발급하는 고유 번호 — 모든 아이템 조작은 uid로 지정해 중복·복제를 막는다 */
+export interface ItemStack { uid: number; id: string; q: number; d?: number /* 내구도 0~100 */ }
+
+/** 피해 원인 (Phase 3 재난·NPC, Phase 4 PvP가 같은 경로를 쓴다) */
+export type DamageCause =
+  | 'starvation' | 'dehydration' | 'bleeding' | 'infection' | 'hypothermia' | 'hyperthermia' // 생존 상태 악화
+  | 'vehicle_crash' | 'drowning' | 'environment' // 차량·환경
+  | 'npc' | 'player' | 'disaster'; // Phase 3·4
+
+/** 생존 상태 8종 (정수 반올림 값). food/water: 100=정상, 0=위험. fatigue/infection: 높을수록 위험 */
+export interface Stats {
+  hp: number; maxHp: number; food: number; water: number; stamina: number; maxStamina: number;
+  temp: number; // 체온(℃, 소수 1자리)
+  fatigue: number; bleed: number; infection: number;
+}
+
+export interface BuffView { type: string; left: number; v: number; src: string /* 아이템 id */ }
+export interface SkillView { lv: number; xp: number; next: number /* 다음 레벨까지 필요 xp, 최대 레벨이면 0 */ }
+
+export interface VehicleSelf {
+  id: number; type: string; seat: number; // 0 = 운전석
+  speed: number; fuel: number; fuelMax: number; hp: number; hpMax: number;
+  occupants: { id: number; name: string; seat: number; hp: number }[];
+  seats: number;
+}
+
+export interface DeathInfo {
+  cause: DamageCause; causeText: string; survivedSec: number; region: string | null;
+  /** 성장했던 숙련도 요약 (초기화 전 값) */
+  skills: Partial<Record<SkillId, number>>;
+}
+
+/** 본인에게만 보내는 상태 (변경 시에만, 최대 5Hz) */
+export interface SelfState {
+  prof: ProfessionId | null; profLv: number; // 직업 + 종합 레벨(숙련도 평균 기반, UI 표시용)
+  skills: Record<SkillId, SkillView>;
+  inv: (ItemStack | null)[]; // 슬롯 배열 (길이 = slots)
+  slots: number; weight: number; maxWeight: number;
+  equip: { weapon: ItemStack | null; body: ItemStack | null; head: ItemStack | null; bag: ItemStack | null };
+  quick: (number | null)[]; // 길이 6, 아이템 uid 참조
+  sel: number; // 선택된 퀵슬롯 0~5
+  buffs: BuffView[];
+  status: string[]; // 상태 이상 코드: hungry, starving, thirsty, dehydrated, exhausted, bleeding, infected, cold, hot, overweight, tired
+  alive: boolean; respawnAt: number | null; // 서버 시간(초)
+  death: DeathInfo | null;
+  vehicle: VehicleSelf | null;
+  job: { kind: 'craft' | 'search' | 'repair' | 'refuel'; label: string; left: number; total: number } | null; // 진행 중 작업
+  waypoint?: { x: number; y: number } | null; // (클라이언트 전용으로 써도 됨)
+}
+
+/** 컨테이너/트렁크/떨어진 물건 참조 */
+export interface BoxRef { t: 'c' | 'v' | 'd'; id: number }
+export interface BoxView { box: BoxRef; name: string; items: ItemStack[]; weight: number; maxWeight: number | null }
+
+// =====================================================================
+// 스냅샷
+// =====================================================================
+
+/**
+ * 스냅샷 엔티티. k로 종류를 구분하고 필요한 필드만 채운다.
+ * - 'p' 플레이어: a, m, n, pr(직업), eq(외형 "무기|몸|머리|가방"), v(탑승 차량 id), st(0 생존, 1 사망)
+ * - 'v' 차량: a, s(차량 타입), sp(속도), h(내구도 %), f(플래그: 1 운전자 있음, 2 파손, 4 경적), dr(운전자 id), oc(탑승자 id 배열)
+ * - 'c' 파밍 컨테이너: s(가구/컨테이너 종류), f(1 조사됨, 2 비었음)
+ * - 'd' 떨어진 물건(사망 드롭 포함): n(표시 이름), f(2 비었음)
+ * - 't' 연습용 표적: h(체력 %)
+ */
+export interface EntSnap {
+  i: number; k: 'p' | 'v' | 'c' | 'd' | 't';
+  x: number; y: number;
+  a?: number; m?: 0 | 1 | 2; n?: string;
+  pr?: ProfessionId; eq?: string; v?: number; st?: 0 | 1;
+  s?: string; sp?: number; h?: number; f?: number; dr?: number; oc?: number[];
+}
+
+export interface MeSnap {
+  id: number; spawned: boolean; x: number; y: number;
+  region: string | null; // 현재 위치 지명 (지역명/소도시/교외)
+  protect: number; // 출생 보호 남은 초 (Phase 4 PvP에서 의미를 가짐)
+  // ---- Phase 2 ----
+  alive?: boolean;
+  st?: Stats;
+  sm?: number; // 도보 속도 배율 (shared/movement.ts footSpeed 의 sm)
+  cr?: boolean; // 달리기 가능
+  veh?: number | null; // 탑승 차량 id
+}
+
+export interface MapPlayer { id: number; n: string; x: number; y: number; me?: boolean }
+
+// =====================================================================
+// client -> server
+// =====================================================================
+
+/**
+ * 행동 의도. 모든 행동은 {t:'act', rid, a} 로 보내고 서버는 {t:'actResult', rid, ok, msg} 로 답한다.
+ * 클라이언트는 actResult/self/box 를 받은 뒤에만 UI 상태를 바꾼다 (낙관적 갱신 금지).
+ */
+export type Action =
+  // 파밍
+  | { k: 'search'; box: BoxRef } // 컨테이너 조사(열기). 첫 조사는 짧은 진행 시간
+  | { k: 'closeBox' }
+  | { k: 'take'; box: BoxRef; uid: number; q?: number; slot?: number }
+  | { k: 'takeAll'; box: BoxRef }
+  | { k: 'put'; box: BoxRef; uid: number; q?: number }
+  // 인벤토리
+  | { k: 'use'; uid: number }
+  | { k: 'drop'; uid: number; q?: number }
+  | { k: 'split'; uid: number; q: number }
+  | { k: 'move'; uid: number; slot: number } // 빈 슬롯이면 이동, 같은 아이템이면 합치기, 다른 아이템이면 교환
+  | { k: 'equip'; uid: number }
+  | { k: 'unequip'; part: 'weapon' | 'body' | 'head' | 'bag' }
+  | { k: 'setQuick'; q: number; uid: number | null }
+  | { k: 'selectQuick'; q: number }
+  // 제작·수리
+  | { k: 'craft'; recipe: string }
+  | { k: 'cancelJob' }
+  // 차량
+  | { k: 'enterVehicle'; vehicle: number; seat?: number }
+  | { k: 'exitVehicle' }
+  | { k: 'switchSeat'; seat: number }
+  | { k: 'refuel'; vehicle: number } // 연료통 또는 근처 주유기
+  | { k: 'repairVehicle'; vehicle: number } // 차량 부품/수리도구
+  | { k: 'horn' }
+  // 전투 (Phase 2: 연습용 표적만. 플레이어 공격은 Phase 4)
+  | { k: 'attack'; aim: number };
+
+export type C2S =
+  | { t: 'hello'; name: string; guestId?: string; guestKey?: string }
+  | { t: 'setName'; name: string }
+  | { t: 'listRooms' }
+  | { t: 'quickMatch' }
+  | { t: 'createRoom'; name: string; mode: RoomMode; isPublic: boolean }
+  | { t: 'joinRoom'; roomId?: string; code?: string }
+  | { t: 'leaveRoom' }
+  | { t: 'setReady'; ready: boolean }
+  | { t: 'startGame' } // 방장 전용: 최소 인원 충족 시 카운트다운 시작
+  | { t: 'spawn'; region: string; profession?: ProfessionId } // Phase 2: 직업 필수(없으면 서버가 거부)
+  /**
+   * 20Hz 입력. 도보: mx,my(월드 벡터), run. 운전석: thr(-1~1 가속/후진), steer(-1~1), brake.
+   * 서버는 플레이어 상태에 맞는 필드만 사용한다.
+   */
+  | { t: 'input'; seq: number; mx: number; my: number; run: boolean; aim: number; thr?: number; steer?: number; brake?: boolean }
+  | { t: 'act'; rid: number; a: Action }
+  | { t: 'chat'; ch: 'all' | 'near'; text: string }
+  | { t: 'chunks'; keys: number[] }
+  | { t: 'ping'; c: number };
+
+// =====================================================================
+// server -> client
+// =====================================================================
+
+export type FxKind = 'loot' | 'eat' | 'drink' | 'heal' | 'special' | 'horn' | 'crash' | 'hit' | 'levelup' | 'craft' | 'repair' | 'refuel' | 'death' | 'enter' | 'exit' | 'swing';
+
+export type S2C =
+  | { t: 'welcome'; profile: Profile; resumeRoom: string | null }
+  | { t: 'rooms'; rooms: RoomInfo[] }
+  | { t: 'lobby'; room: RoomInfo; you: number; players: LobbyPlayer[]; countdown: number | null; genProgress: string | null }
+  | {
+      t: 'gameStart'; seed: number; worldW: number; worldH: number; chunk: number;
+      overview: string; ow: number; oh: number; overviewScale: number;
+      /** 건물 메타: [x, y, w, h, typeIndex, doorX, doorY] 평탄화 배열 */
+      buildings: number[]; buildingTypes: string[];
+      sessionSec: number; elapsed: number; spawned: boolean;
+      /** 지도 출처: 'procedural'(손입력 근사 + 절차 생성) | 'real'(OSM·NE·SGIS 전처리 기반) */
+      mapSource: 'procedural' | 'real'; attribution: string;
+    }
+  | {
+      t: 'snap'; time: number; sessLeft: number; day: number; ack: number;
+      me: MeSnap; ents: EntSnap[];
+    }
+  | { t: 'self'; s: SelfState }
+  | { t: 'box'; v: BoxView }
+  | { t: 'boxClosed'; reason?: string }
+  | { t: 'actResult'; rid: number; ok: boolean; msg?: string }
+  | { t: 'fx'; kind: FxKind; x: number; y: number; id?: number; item?: string; text?: string; amount?: number }
+  | { t: 'death'; info: DeathInfo; respawnAt: number }
+  | { t: 'map'; players: MapPlayer[]; regionCounts: Record<string, number> } // 전국 생존자 지도/출생 선택용 (2초 주기)
+  | { t: 'chunk'; k: number; d: string; v: number }
+  | { t: 'msg'; kind: 'system' | 'chat' | 'alert' | 'toast'; text: string; from?: string; ch?: string }
+  | { t: 'error'; msg: string; code?: string }
+  | { t: 'sessionEnd'; reason: string }
+  | { t: 'pong'; c: number; s: number };

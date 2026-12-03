@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <link rel="icon" href="data:,">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>대한민국에서 살아남기 — SURVIVE KOREA</title>
+<style>
+  :root {
+    --bg: #0b0c0d; --panel: #16181a; --panel2: #1f2225; --line: #34383c; --khaki: #8a8a5c; --khaki2: #b5b27a;
+    --text: #d9d6cc; --muted: #8b8b84; --red: #d23b2e; --orange: #e8891c; --blue: #4aa3ff; --green: #6fbf5f;
+    --font: "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); overflow: hidden; user-select: none; }
+  #root { position: fixed; inset: 0; }
+  button { font-family: var(--font); }
+  input { font-family: var(--font); }
+  .btn { background: #22262a; color: var(--text); border: 1px solid var(--line); padding: 10px 16px; font-size: 15px; cursor: pointer; letter-spacing: .02em; }
+  .btn:hover:not(:disabled) { background: #2c3236; border-color: var(--khaki); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.primary { background: #4b4a2c; border-color: var(--khaki2); color: #f0ecd0; }
+  .btn.primary:hover:not(:disabled) { background: #5d5c36; }
+  .btn.danger { background: #4a1d19; border-color: var(--red); }
+  .tag { display: inline-block; font-size: 11px; padding: 2px 6px; border: 1px solid var(--line); color: var(--muted); border-radius: 2px; }
+  .tag.soon { border-color: #5a4a2a; color: #c2a060; }
+  .tag.ok { border-color: #2f5a2f; color: #8fd08f; }
+  .tag.warn { border-color: #6a2a20; color: #f08a70; }
+  .panel { background: rgba(18,20,22,.94); border: 1px solid var(--line); }
+  input.field { background: #101214; border: 1px solid var(--line); color: var(--text); padding: 9px 10px; font-size: 15px; outline: none; }
+  input.field:focus { border-color: var(--khaki2); }
+  ::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: #333; }
+  canvas { image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<noscript>JavaScript가 필요합니다.</noscript>
+<script type="module" src="/dist/app.js"></script>
+</body>
+</html>

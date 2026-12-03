@@ -1,0 +1,90 @@
+// 아주 작은 전역 상태 저장소 (React useSyncExternalStore 로 구독)
+import { useSyncExternalStore } from 'react';
+import type { Profile, RoomInfo, LobbyPlayer, MapPlayer, SelfState, BoxView, Stats, DeathInfo } from '../../shared/protocol';
+
+export type Screen = 'name' | 'menu' | 'browser' | 'friends' | 'lobby' | 'region' | 'game' | 'howto' | 'settings' | 'credits' | 'ended';
+
+export interface ChatLine { id: number; kind: string; text: string; from?: string; ch?: string; at: number }
+
+export interface AppState {
+  screen: Screen;
+  conn: 'connecting' | 'open' | 'closed';
+  ping: number;
+  profile: Profile | null;
+  resumeRoom: string | null;
+  rooms: RoomInfo[];
+  room: RoomInfo | null;
+  you: number;
+  lobbyPlayers: LobbyPlayer[];
+  countdown: number | null;
+  genProgress: string | null;
+  inGame: boolean; // gameStart 수신 후
+  spawned: boolean;
+  regionCounts: Record<string, number>;
+  mapPlayers: MapPlayer[];
+  chat: ChatLine[];
+  toast: { text: string; at: number } | null;
+  error: string | null;
+  sessionEndReason: string | null;
+  // HUD용 (스냅샷에서 10Hz 갱신)
+  hud: { place: string; x: number; y: number; sessLeft: number; time: number; day: number; protect: number; players: number };
+  showMap: boolean;
+  showDebug: boolean;
+  chatOpen: boolean;
+  menuOpen: boolean;
+  // ---- Phase 2 ----
+  self: SelfState | null; // 본인 전체 상태 (서버 'self')
+  box: BoxView | null; // 열린 상자/트렁크/드롭
+  stats: Stats | null; // 스냅샷 생존 상태 (10Hz)
+  alive: boolean;
+  death: { info: DeathInfo; respawnAt: number } | null;
+  respawnPicking: boolean; // 사망 후 지역·직업 재선택 중
+  invOpen: boolean;
+  craftOpen: boolean;
+  vehMenu: number | null; // 차량 상호작용 메뉴 대상 차량 id
+  waypoint: { x: number; y: number } | null;
+  prompt: string | null; // "E — 조사하기" 등
+  vehSpeed: number;
+  serverClock: { t: number; at: number }; // 서버 시간 동기화 (snap.time, 수신 시각)
+}
+
+let state: AppState = {
+  screen: 'menu', conn: 'connecting', ping: 0, profile: null, resumeRoom: null, rooms: [], room: null, you: -1,
+  lobbyPlayers: [], countdown: null, genProgress: null, inGame: false, spawned: false, regionCounts: {}, mapPlayers: [],
+  chat: [], toast: null, error: null, sessionEndReason: null,
+  hud: { place: '', x: 0, y: 0, sessLeft: 0, time: 0, day: 0.5, protect: 0, players: 0 },
+  showMap: false, showDebug: false, chatOpen: false, menuOpen: false,
+  self: null, box: null, stats: null, alive: true, death: null, respawnPicking: false, invOpen: false, craftOpen: false, vehMenu: null,
+  waypoint: null, prompt: null, vehSpeed: 0, serverClock: { t: 0, at: 0 },
+};
+/** 현재 서버 시간(초) 추정 */
+export function serverNow(): number { const c = state.serverClock; return c.t + (performance.now() - c.at) / 1000; }
+const subs = new Set<() => void>();
+
+export const getState = () => state;
+export function setState(patch: Partial<AppState>) {
+  state = { ...state, ...patch };
+  subs.forEach(f => f());
+}
+export function useStore(): AppState {
+  return useSyncExternalStore(cb => { subs.add(cb); return () => subs.delete(cb); }, () => state);
+}
+
+let chatId = 1;
+export function pushChat(line: Omit<ChatLine, 'id' | 'at'>) {
+  const chat = [...state.chat, { ...line, id: chatId++, at: Date.now() }].slice(-60);
+  setState({ chat });
+}
+let toastTimer: any = null;
+export function toast(text: string) {
+  setState({ toast: { text, at: Date.now() } });
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => setState({ toast: null }), 2600);
+}
+
+// 로컬 설정
+export interface Settings { zoom: number; showNames: boolean; volume: number }
+export function loadSettings(): Settings {
+  try { return { zoom: 2, showNames: true, volume: 0.6, ...JSON.parse(localStorage.getItem('sk.settings') || '{}') }; } catch { return { zoom: 2, showNames: true, volume: 0.6 }; }
+}
+export function saveSettings(s: Settings) { try { localStorage.setItem('sk.settings', JSON.stringify(s)); } catch { /* 저장 불가 환경 */ } }

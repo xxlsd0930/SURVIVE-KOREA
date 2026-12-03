@@ -1,0 +1,28 @@
+{
+  "name": "survive-korea",
+  "version": "0.1.0",
+  "private": true,
+  "description": "대한민국에서 살아남기 (SURVIVE KOREA) — 2.5D 멀티플레이 재난 생존 게임",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && node --no-warnings dist/server.js",
+    "serve": "node --no-warnings dist/server.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node build.mjs && node --no-warnings dist/tests/run.js"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/ws": "^8.5.0",
+    "esbuild": "^0.25.0",
+    "playwright": "^1.50.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": { "node": ">=22.5" }
+}

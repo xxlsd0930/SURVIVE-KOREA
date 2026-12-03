@@ -1,0 +1,1113 @@
+{
+ "_note": "아이템 정의. grade: common(일반) / advanced(고급) / rare(희귀) / legendary(전설). w=무게(kg). 효과 수치는 게임 밸런스 값.",
+ "items": [
+  {
+   "id": "dosirak",
+   "name": "편의점 도시락",
+   "cat": "food",
+   "grade": "common",
+   "w": 0.5,
+   "stack": 5,
+   "use": {
+    "hunger": 38,
+    "thirst": -3
+   },
+   "desc": "편의점 도시락. 반찬 구성은 늘 그렇듯 아쉽다."
+  },
+  {
+   "id": "ramyeon",
+   "name": "컵라면",
+   "cat": "food",
+   "grade": "common",
+   "w": 0.15,
+   "stack": 10,
+   "use": {
+    "hunger": 24,
+    "thirst": -6
+   },
+   "desc": "컵라면. 물 없이 부숴 먹어도 배는 찬다."
+  },
+  {
+   "id": "kimbap",
+   "name": "삼각김밥",
+   "cat": "food",
+   "grade": "common",
+   "w": 0.12,
+   "stack": 10,
+   "use": {
+    "hunger": 16
+   },
+   "desc": "삼각김밥. 포장 뜯는 순서를 아는 사람이 살아남는다."
+  },
+  {
+   "id": "snack",
+   "name": "과자",
+   "cat": "food",
+   "grade": "common",
+   "w": 0.1,
+   "stack": 10,
+   "use": {
+    "hunger": 9,
+    "thirst": -2
+   },
+   "desc": "과자 한 봉지. 질소 반, 과자 반."
+  },
+  {
+   "id": "chocolate",
+   "name": "초콜릿",
+   "cat": "food",
+   "grade": "common",
+   "w": 0.08,
+   "stack": 10,
+   "use": {
+    "hunger": 7,
+    "stamina": 25
+   },
+   "desc": "초콜릿. 당 충전으로 스태미나 회복."
+  },
+  {
+   "id": "canned",
+   "name": "통조림",
+   "cat": "food",
+   "grade": "common",
+   "w": 0.4,
+   "stack": 8,
+   "use": {
+    "hunger": 30
+   },
+   "desc": "통조림. 유통기한이 아직 넉넉하다."
+  },
+  {
+   "id": "rice",
+   "name": "즉석밥",
+   "cat": "food",
+   "grade": "common",
+   "w": 0.2,
+   "stack": 8,
+   "use": {
+    "hunger": 22
+   },
+   "desc": "즉석밥. 전자레인지는 없지만 그냥 먹는다."
+  },
+  {
+   "id": "potato",
+   "name": "감자",
+   "cat": "food",
+   "grade": "common",
+   "w": 0.2,
+   "stack": 10,
+   "use": {
+    "hunger": 12
+   },
+   "desc": "감자. 강원도의 자랑."
+  },
+  {
+   "id": "cabbage",
+   "name": "배추",
+   "cat": "food",
+   "grade": "common",
+   "w": 0.8,
+   "stack": 4,
+   "use": {
+    "hunger": 9,
+    "thirst": 6
+   },
+   "desc": "배추 한 포기. 수분도 조금 있다."
+  },
+  {
+   "id": "fish",
+   "name": "생선",
+   "cat": "food",
+   "grade": "common",
+   "w": 0.5,
+   "stack": 5,
+   "use": {
+    "hunger": 18
+   },
+   "desc": "생선. 빨리 먹는 게 좋다."
+  },
+  {
+   "id": "water",
+   "name": "생수",
+   "cat": "drink",
+   "grade": "common",
+   "w": 0.5,
+   "stack": 8,
+   "use": {
+    "thirst": 42
+   },
+   "desc": "생수 500ml. 가장 기본적인 생존 물자."
+  },
+  {
+   "id": "dirty_water",
+   "name": "오염된 물",
+   "cat": "drink",
+   "grade": "common",
+   "w": 0.5,
+   "stack": 8,
+   "use": {
+    "thirst": 30,
+    "infection": 7
+   },
+   "desc": "오염된 물. 마시면 감염 위험. 정수 알약으로 정수할 수 있다."
+  },
+  {
+   "id": "soda",
+   "name": "탄산음료",
+   "cat": "drink",
+   "grade": "common",
+   "w": 0.35,
+   "stack": 8,
+   "use": {
+    "thirst": 22,
+    "stamina": 10
+   },
+   "desc": "탄산음료. 갈증과 스태미나를 조금 채운다."
+  },
+  {
+   "id": "energy",
+   "name": "에너지 드링크",
+   "cat": "drink",
+   "grade": "advanced",
+   "w": 0.25,
+   "stack": 8,
+   "use": {
+    "thirst": 12,
+    "fatigue": -28,
+    "stamina": 30
+   },
+   "desc": "에너지 드링크. 피로를 날려 준다."
+  },
+  {
+   "id": "purify",
+   "name": "정수 알약",
+   "cat": "material",
+   "grade": "advanced",
+   "w": 0.02,
+   "stack": 20,
+   "desc": "정수 알약. 오염된 물을 마실 수 있게 만든다."
+  },
+  {
+   "id": "bandage",
+   "name": "붕대",
+   "cat": "med",
+   "grade": "common",
+   "w": 0.05,
+   "stack": 10,
+   "use": {
+    "hp": 6,
+    "bleedStop": true
+   },
+   "desc": "붕대. 출혈을 멈추고 체력을 조금 회복."
+  },
+  {
+   "id": "painkiller",
+   "name": "진통제",
+   "cat": "med",
+   "grade": "advanced",
+   "w": 0.05,
+   "stack": 10,
+   "use": {
+    "hp": 16
+   },
+   "desc": "진통제. 체력을 회복한다."
+  },
+  {
+   "id": "firstaid",
+   "name": "구급상자",
+   "cat": "med",
+   "grade": "advanced",
+   "w": 0.6,
+   "stack": 3,
+   "use": {
+    "hp": 50,
+    "bleedStop": true
+   },
+   "desc": "구급상자. 출혈을 멈추고 체력을 크게 회복."
+  },
+  {
+   "id": "antibiotic",
+   "name": "항생제",
+   "cat": "med",
+   "grade": "rare",
+   "w": 0.05,
+   "stack": 5,
+   "use": {
+    "infection": -35
+   },
+   "desc": "항생제. 감염도를 낮춘다."
+  },
+  {
+   "id": "antiviral",
+   "name": "실험용 항바이러스제",
+   "cat": "med",
+   "grade": "legendary",
+   "w": 0.05,
+   "stack": 3,
+   "use": {
+    "infection": -80,
+    "hp": 20
+   },
+   "desc": "실험용 항바이러스제. 출처 불명."
+  },
+  {
+   "id": "pipe",
+   "name": "쇠파이프",
+   "cat": "weapon",
+   "grade": "common",
+   "w": 1.6,
+   "stack": 1,
+   "weapon": {
+    "dmg": 13,
+    "range": 1.4,
+    "cd": 0.55,
+    "wear": 2
+   },
+   "desc": "쇠파이프. 묵직하다."
+  },
+  {
+   "id": "bat",
+   "name": "야구방망이",
+   "cat": "weapon",
+   "grade": "common",
+   "w": 1.0,
+   "stack": 1,
+   "weapon": {
+    "dmg": 14,
+    "range": 1.4,
+    "cd": 0.5,
+    "wear": 2
+   },
+   "desc": "야구방망이. 동네 야구의 추억."
+  },
+  {
+   "id": "knife",
+   "name": "식칼",
+   "cat": "weapon",
+   "grade": "common",
+   "w": 0.3,
+   "stack": 1,
+   "weapon": {
+    "dmg": 11,
+    "range": 1.1,
+    "cd": 0.32,
+    "wear": 1.5,
+    "bleed": 0.35
+   },
+   "desc": "식칼. 빠르지만 사거리가 짧다."
+  },
+  {
+   "id": "baton",
+   "name": "삼단봉",
+   "cat": "weapon",
+   "grade": "advanced",
+   "w": 0.5,
+   "stack": 1,
+   "weapon": {
+    "dmg": 12,
+    "range": 1.3,
+    "cd": 0.38,
+    "wear": 1
+   },
+   "desc": "삼단봉. 가볍고 빠르다."
+  },
+  {
+   "id": "axe",
+   "name": "소방도끼",
+   "cat": "weapon",
+   "grade": "advanced",
+   "w": 2.2,
+   "stack": 1,
+   "weapon": {
+    "dmg": 24,
+    "range": 1.5,
+    "cd": 0.8,
+    "wear": 1.5,
+    "bleed": 0.3
+   },
+   "desc": "소방도끼. 강력하지만 느리다."
+  },
+  {
+   "id": "nailbat",
+   "name": "못박이 방망이",
+   "cat": "weapon",
+   "grade": "advanced",
+   "w": 1.2,
+   "stack": 1,
+   "weapon": {
+    "dmg": 20,
+    "range": 1.4,
+    "cd": 0.55,
+    "wear": 2.5,
+    "bleed": 0.4
+   },
+   "desc": "못박이 방망이. 제작품."
+  },
+  {
+   "id": "pistol",
+   "name": "권총",
+   "cat": "weapon",
+   "grade": "rare",
+   "w": 0.9,
+   "stack": 1,
+   "weapon": {
+    "dmg": 24,
+    "range": 14,
+    "cd": 0.42,
+    "ammo": "ammo_9mm",
+    "wear": 0.6,
+    "spread": 0.04
+   },
+   "desc": "권총. 9mm 탄 필요."
+  },
+  {
+   "id": "shotgun",
+   "name": "산탄총",
+   "cat": "weapon",
+   "grade": "rare",
+   "w": 3.2,
+   "stack": 1,
+   "weapon": {
+    "dmg": 11,
+    "pellets": 6,
+    "range": 8,
+    "cd": 0.95,
+    "ammo": "ammo_12g",
+    "wear": 0.8,
+    "spread": 0.18
+   },
+   "desc": "산탄총. 12게이지 탄 필요."
+  },
+  {
+   "id": "rifle",
+   "name": "K-소총(가상)",
+   "cat": "weapon",
+   "grade": "legendary",
+   "w": 3.5,
+   "stack": 1,
+   "weapon": {
+    "dmg": 30,
+    "range": 22,
+    "cd": 0.16,
+    "ammo": "ammo_556",
+    "wear": 0.4,
+    "spread": 0.03
+   },
+   "desc": "K-소총(가상). 5.56mm 탄 필요."
+  },
+  {
+   "id": "molotov",
+   "name": "화염병",
+   "cat": "weapon",
+   "grade": "advanced",
+   "w": 0.6,
+   "stack": 5,
+   "weapon": {
+    "dmg": 0,
+    "range": 7,
+    "cd": 1.0,
+    "throw": "fire"
+   },
+   "desc": "화염병. (Phase 3~4에서 사용 가능)"
+  },
+  {
+   "id": "ammo_9mm",
+   "name": "9mm 탄",
+   "cat": "ammo",
+   "grade": "advanced",
+   "w": 0.01,
+   "stack": 60,
+   "desc": "9mm 탄."
+  },
+  {
+   "id": "ammo_12g",
+   "name": "12게이지 탄",
+   "cat": "ammo",
+   "grade": "advanced",
+   "w": 0.04,
+   "stack": 30,
+   "desc": "12게이지 탄."
+  },
+  {
+   "id": "ammo_556",
+   "name": "5.56mm 탄",
+   "cat": "ammo",
+   "grade": "rare",
+   "w": 0.012,
+   "stack": 90,
+   "desc": "5.56mm 탄."
+  },
+  {
+   "id": "coat",
+   "name": "두꺼운 패딩",
+   "cat": "armor",
+   "grade": "common",
+   "w": 1.2,
+   "stack": 1,
+   "armor": {
+    "slot": "body",
+    "def": 0.06,
+    "warmth": 7
+   },
+   "desc": "두꺼운 패딩. 방어력은 낮지만 따뜻하다."
+  },
+  {
+   "id": "stab_vest",
+   "name": "방검조끼",
+   "cat": "armor",
+   "grade": "advanced",
+   "w": 2.0,
+   "stack": 1,
+   "armor": {
+    "slot": "body",
+    "def": 0.25,
+    "warmth": 2
+   },
+   "desc": "방검조끼."
+  },
+  {
+   "id": "bulletproof",
+   "name": "방탄조끼",
+   "cat": "armor",
+   "grade": "rare",
+   "w": 4.0,
+   "stack": 1,
+   "armor": {
+    "slot": "body",
+    "def": 0.45,
+    "warmth": 2
+   },
+   "desc": "방탄조끼. 무겁다."
+  },
+  {
+   "id": "scrap_armor",
+   "name": "고철 방어구",
+   "cat": "armor",
+   "grade": "advanced",
+   "w": 5.0,
+   "stack": 1,
+   "armor": {
+    "slot": "body",
+    "def": 0.3,
+    "warmth": 0
+   },
+   "desc": "고철 방어구. 직접 만든 갑옷."
+  },
+  {
+   "id": "helmet",
+   "name": "방탄 헬멧",
+   "cat": "armor",
+   "grade": "rare",
+   "w": 1.4,
+   "stack": 1,
+   "armor": {
+    "slot": "head",
+    "def": 0.2,
+    "warmth": 1
+   },
+   "desc": "방탄 헬멧."
+  },
+  {
+   "id": "mask",
+   "name": "방역 마스크",
+   "cat": "armor",
+   "grade": "advanced",
+   "w": 0.1,
+   "stack": 1,
+   "armor": {
+    "slot": "head",
+    "def": 0.0,
+    "warmth": 0,
+    "filter": true
+   },
+   "desc": "방역 마스크. 공기 감염을 막는다."
+  },
+  {
+   "id": "cloth",
+   "name": "천 조각",
+   "cat": "material",
+   "grade": "common",
+   "w": 0.1,
+   "stack": 20,
+   "desc": "천 조각. 붕대 재료."
+  },
+  {
+   "id": "tape",
+   "name": "덕트테이프",
+   "cat": "material",
+   "grade": "common",
+   "w": 0.2,
+   "stack": 10,
+   "desc": "덕트테이프. 만능 수리 재료."
+  },
+  {
+   "id": "nails",
+   "name": "못 한 봉지",
+   "cat": "material",
+   "grade": "common",
+   "w": 0.3,
+   "stack": 10,
+   "desc": "못 한 봉지."
+  },
+  {
+   "id": "scrap",
+   "name": "고철",
+   "cat": "material",
+   "grade": "common",
+   "w": 1.0,
+   "stack": 10,
+   "desc": "고철. 제작 재료."
+  },
+  {
+   "id": "bottle",
+   "name": "빈 병",
+   "cat": "material",
+   "grade": "common",
+   "w": 0.3,
+   "stack": 10,
+   "desc": "빈 병."
+  },
+  {
+   "id": "electronics",
+   "name": "전자부품",
+   "cat": "material",
+   "grade": "advanced",
+   "w": 0.3,
+   "stack": 10,
+   "desc": "전자부품."
+  },
+  {
+   "id": "car_part",
+   "name": "차량 부품",
+   "cat": "part",
+   "grade": "advanced",
+   "w": 2.0,
+   "stack": 5,
+   "desc": "차량 부품. 차량 내구도를 크게 수리."
+  },
+  {
+   "id": "toolkit",
+   "name": "수리도구",
+   "cat": "tool",
+   "grade": "advanced",
+   "w": 1.5,
+   "stack": 3,
+   "desc": "수리도구. 차량·무기 수리에 사용."
+  },
+  {
+   "id": "fuel_can",
+   "name": "연료통(20L)",
+   "cat": "fuel",
+   "grade": "advanced",
+   "w": 4.0,
+   "stack": 3,
+   "desc": "연료통(20L). 차량에 연료를 넣는다."
+  },
+  {
+   "id": "bag",
+   "name": "등산가방",
+   "cat": "tool",
+   "grade": "advanced",
+   "w": 0.8,
+   "stack": 1,
+   "passive": {
+    "carry": 15
+   },
+   "desc": "등산가방. 무게 +15kg, 슬롯 +4."
+  },
+  {
+   "id": "flashlight",
+   "name": "손전등",
+   "cat": "tool",
+   "grade": "common",
+   "w": 0.3,
+   "stack": 1,
+   "passive": {
+    "light": 1
+   },
+   "desc": "손전등. (밤 시야 효과는 Phase 3 예정)"
+  },
+  {
+   "id": "radio",
+   "name": "휴대용 무전기",
+   "cat": "tool",
+   "grade": "rare",
+   "w": 0.5,
+   "stack": 1,
+   "passive": {
+    "radio": 1
+   },
+   "desc": "휴대용 무전기. (재난 경보 수신은 Phase 3 예정)"
+  },
+  {
+   "id": "base_kit",
+   "name": "거점 설치 키트",
+   "cat": "tool",
+   "grade": "advanced",
+   "w": 3.0,
+   "stack": 1,
+   "desc": "거점 설치 키트. (Phase 7 예정)"
+  },
+  {
+   "id": "sleeping_bag",
+   "name": "침낭",
+   "cat": "tool",
+   "grade": "common",
+   "w": 1.2,
+   "stack": 1,
+   "passive": {
+    "rest": 1
+   },
+   "desc": "침낭."
+  },
+  {
+   "id": "busan_eomuk",
+   "name": "부산 어묵",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.3,
+   "stack": 8,
+   "region": "busan",
+   "use": {
+    "hunger": 30,
+    "stamina": 40
+   },
+   "quote": "부산 생존자의 든든한 한 끼.",
+   "desc": "부산 어묵. 지역 특산품."
+  },
+  {
+   "id": "namyangju_pear",
+   "name": "남양주 먹골배",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.5,
+   "stack": 6,
+   "region": "namyangju",
+   "use": {
+    "thirst": 60,
+    "hunger": 8
+   },
+   "quote": "먹골배 한 입이면 갈증이 싹.",
+   "desc": "남양주 먹골배. 지역 특산품."
+  },
+  {
+   "id": "ulsan_pear",
+   "name": "울산 배",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.5,
+   "stack": 6,
+   "region": "ulsan",
+   "use": {
+    "thirst": 30,
+    "hp": 15,
+    "buff": {
+     "type": "regen",
+     "sec": 60,
+     "v": 0.3
+    }
+   },
+   "quote": "울산 배, 과즙이 상처까지 달래 준다.",
+   "desc": "울산 배. 지역 특산품."
+  },
+  {
+   "id": "daegu_apple",
+   "name": "대구 사과",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.25,
+   "stack": 8,
+   "region": "daegu",
+   "use": {
+    "hunger": 22,
+    "thirst": 22
+   },
+   "quote": "대구 사과는 더위에도 아삭하다.",
+   "desc": "대구 사과. 지역 특산품."
+  },
+  {
+   "id": "daejeon_bread",
+   "name": "대전 특산 빵",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.3,
+   "stack": 6,
+   "region": "daejeon",
+   "use": {
+    "hunger": 55
+   },
+   "quote": "대전에서는 빵이 곧 생명이다.",
+   "desc": "대전 특산 빵. 지역 특산품."
+  },
+  {
+   "id": "jeonju_bibimbap",
+   "name": "전주 비빔밥",
+   "cat": "special",
+   "grade": "rare",
+   "w": 0.6,
+   "stack": 4,
+   "region": "jeonju",
+   "use": {
+    "hunger": 70,
+    "hp": 8
+   },
+   "quote": "전주 비빔밥, 재앙 속 한 그릇의 위로.",
+   "desc": "전주 비빔밥. 지역 특산품."
+  },
+  {
+   "id": "jeju_gyul",
+   "name": "제주 감귤",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.15,
+   "stack": 10,
+   "region": "jeju",
+   "use": {
+    "thirst": 28,
+    "buff": {
+     "type": "stamina",
+     "sec": 90,
+     "v": 1.0
+    }
+   },
+   "quote": "귤 까먹을 시간은 있다. 다리에 힘이 붙는다.",
+   "desc": "제주 감귤. 지역 특산품."
+  },
+  {
+   "id": "gangneung_coffee",
+   "name": "강릉 커피",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.3,
+   "stack": 6,
+   "region": "gangneung",
+   "use": {
+    "fatigue": -45,
+    "thirst": 10
+   },
+   "quote": "재앙이 와도 커피는 포기 못 하지.",
+   "desc": "강릉 커피. 지역 특산품."
+  },
+  {
+   "id": "pohang_gwamegi",
+   "name": "포항 과메기",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.4,
+   "stack": 6,
+   "region": "pohang",
+   "use": {
+    "hunger": 55,
+    "temp": 1.0
+   },
+   "quote": "과메기로 속이 뜨끈해진다.",
+   "desc": "포항 과메기. 지역 특산품."
+  },
+  {
+   "id": "incheon_jjajang",
+   "name": "인천 짜장면",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.6,
+   "stack": 4,
+   "region": "incheon",
+   "use": {
+    "hunger": 45,
+    "fatigue": -8
+   },
+   "quote": "짜장면은 어디서 먹어도 짜장면이다.",
+   "desc": "인천 짜장면. 지역 특산품."
+  },
+  {
+   "id": "gwangju_tteokgalbi",
+   "name": "광주 떡갈비",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.4,
+   "stack": 5,
+   "region": "gwangju",
+   "use": {
+    "hunger": 40,
+    "hp": 10
+   },
+   "quote": "떡갈비 한 점에 기운이 난다.",
+   "desc": "광주 떡갈비. 지역 특산품."
+  },
+  {
+   "id": "suwon_galbi",
+   "name": "수원 왕갈비",
+   "cat": "special",
+   "grade": "rare",
+   "w": 0.8,
+   "stack": 3,
+   "region": "suwon",
+   "use": {
+    "hunger": 50,
+    "buff": {
+     "type": "strength",
+     "sec": 90,
+     "v": 0.3
+    }
+   },
+   "quote": "왕갈비 뜯고 나니 힘이 솟는다.",
+   "desc": "수원 왕갈비. 지역 특산품."
+  },
+  {
+   "id": "chuncheon_dakgalbi",
+   "name": "춘천 닭갈비",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.6,
+   "stack": 4,
+   "region": "chuncheon",
+   "use": {
+    "hunger": 45,
+    "temp": 1.5
+   },
+   "quote": "닭갈비로 몸이 후끈.",
+   "desc": "춘천 닭갈비. 지역 특산품."
+  },
+  {
+   "id": "cheonan_hodu",
+   "name": "천안 호두과자",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.2,
+   "stack": 10,
+   "region": "cheonan",
+   "use": {
+    "hunger": 15,
+    "stamina": 30
+   },
+   "quote": "휴게소의 추억, 호두과자.",
+   "desc": "천안 호두과자. 지역 특산품."
+  },
+  {
+   "id": "yeosu_gatkimchi",
+   "name": "여수 갓김치",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.5,
+   "stack": 4,
+   "region": "yeosu",
+   "use": {
+    "hunger": 20,
+    "infection": -10
+   },
+   "quote": "갓김치 한 접시, 면역력도 챙긴다.",
+   "desc": "여수 갓김치. 지역 특산품."
+  },
+  {
+   "id": "mokpo_nakji",
+   "name": "목포 세발낙지",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.4,
+   "stack": 4,
+   "region": "mokpo",
+   "use": {
+    "hunger": 18,
+    "stamina": 60,
+    "fatigue": -15
+   },
+   "quote": "세발낙지, 기운이 펄펄!",
+   "desc": "목포 세발낙지. 지역 특산품."
+  },
+  {
+   "id": "gyeongju_bread",
+   "name": "경주빵",
+   "cat": "special",
+   "grade": "advanced",
+   "w": 0.2,
+   "stack": 10,
+   "region": "gyeongju",
+   "use": {
+    "hunger": 20
+   },
+   "quote": "경주빵, 천 년 고도의 단맛.",
+   "desc": "경주빵. 지역 특산품."
+  }
+ ],
+ "recipes": [
+  {
+   "id": "r_bandage",
+   "name": "붕대 만들기",
+   "in": [
+    {
+     "id": "cloth",
+     "q": 2
+    }
+   ],
+   "out": {
+    "id": "bandage",
+    "q": 2
+   },
+   "time": 2.5,
+   "enabled": true
+  },
+  {
+   "id": "r_purify",
+   "name": "물 정수하기",
+   "in": [
+    {
+     "id": "dirty_water",
+     "q": 1
+    },
+    {
+     "id": "purify",
+     "q": 1
+    }
+   ],
+   "out": {
+    "id": "water",
+    "q": 1
+   },
+   "time": 3,
+   "enabled": true
+  },
+  {
+   "id": "r_nailbat",
+   "name": "못박이 방망이",
+   "in": [
+    {
+     "id": "bat",
+     "q": 1
+    },
+    {
+     "id": "nails",
+     "q": 1
+    }
+   ],
+   "out": {
+    "id": "nailbat",
+    "q": 1
+   },
+   "time": 4,
+   "enabled": true
+  },
+  {
+   "id": "r_scrap_armor",
+   "name": "고철 방어구",
+   "in": [
+    {
+     "id": "scrap",
+     "q": 3
+    },
+    {
+     "id": "tape",
+     "q": 2
+    },
+    {
+     "id": "cloth",
+     "q": 2
+    }
+   ],
+   "out": {
+    "id": "scrap_armor",
+    "q": 1
+   },
+   "time": 6,
+   "enabled": true
+  },
+  {
+   "id": "r_molotov",
+   "name": "화염병",
+   "in": [
+    {
+     "id": "bottle",
+     "q": 1
+    },
+    {
+     "id": "fuel_can",
+     "q": 1
+    },
+    {
+     "id": "cloth",
+     "q": 1
+    }
+   ],
+   "out": {
+    "id": "molotov",
+    "q": 3
+   },
+   "time": 4,
+   "enabled": false
+  },
+  {
+   "id": "r_toolkit",
+   "name": "수리도구",
+   "in": [
+    {
+     "id": "scrap",
+     "q": 2
+    },
+    {
+     "id": "tape",
+     "q": 1
+    }
+   ],
+   "out": {
+    "id": "toolkit",
+    "q": 1
+   },
+   "time": 5,
+   "enabled": true
+  },
+  {
+   "id": "r_base_kit",
+   "name": "거점 설치 키트",
+   "in": [
+    {
+     "id": "scrap",
+     "q": 2
+    },
+    {
+     "id": "nails",
+     "q": 2
+    },
+    {
+     "id": "cloth",
+     "q": 2
+    }
+   ],
+   "out": {
+    "id": "base_kit",
+    "q": 1
+   },
+   "time": 8,
+   "enabled": false
+  },
+  {
+   "id": "r_repair_weapon",
+   "name": "들고 있는 무기 수리 (+60)",
+   "kind": "repairWeapon",
+   "in": [
+    {
+     "id": "toolkit",
+     "q": 1
+    }
+   ],
+   "out": null,
+   "time": 4,
+   "enabled": true
+  },
+  {
+   "id": "r_repair_armor",
+   "name": "몸 방어구 수리 (+60)",
+   "kind": "repairArmor",
+   "in": [
+    {
+     "id": "tape",
+     "q": 2
+    },
+    {
+     "id": "cloth",
+     "q": 1
+    }
+   ],
+   "out": null,
+   "time": 4,
+   "enabled": true
+  }
+ ]
+}
