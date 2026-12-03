@@ -158,3 +158,31 @@ function lightBar(ctx: CanvasRenderingContext2D, x: number, y: number, h: number
   ctx.fillStyle = on ? cols[0] : '#3a1a1a'; ctx.fillRect(s.sx - 4, s.sy - h - 2, 3.5, 2);
   ctx.fillStyle = on ? '#1a1a3a' : cols[1]; ctx.fillRect(s.sx + 0.5, s.sy - h - 2, 3.5, 2);
 }
+
+// ---- Phase 2.5: 버려진 차량 잔해 (서버 gameStart.wrecks 의 1대 = 렌더 오브젝트 1개) ----
+const WRECK_TYPES = ['sedan', 'suv', 'compact', 'sedan', 'truck', 'sedan'];
+const wreckCache = new Map<string, { c: HTMLCanvasElement; ax: number; ay: number }>();
+/**
+ * 잔해 스프라이트(방향·변형별 1회 렌더 후 재사용). 앵커 (ax, ay) = 잔해 중심의 지면 위치.
+ * dir 0 = 월드 x축 방향, 1 = y축 방향. 차량 그리기 함수를 그대로 써서 일반 차량과 같은 모양(파손 색)이다.
+ */
+export function wreckCarSprite(dir: number, variant: number): { c: HTMLCanvasElement; ax: number; ay: number } {
+  const type = WRECK_TYPES[variant % WRECK_TYPES.length];
+  const tilt = ((variant >> 3) % 5 - 2) * 0.07; // 비스듬히 세워진 정도 (충돌 칸은 그대로 2x4)
+  const key = `${dir}:${variant % 30}`;
+  let s = wreckCache.get(key);
+  if (s) return s;
+  const c = document.createElement('canvas');
+  c.width = 112; c.height = 76;
+  const g = c.getContext('2d')!;
+  const ax = 56, ay = 48;
+  g.translate(ax, ay);
+  drawVehicle(g, type === 'truck' && dir === 1 ? 'sedan' : type, 0, 0, (dir ? Math.PI / 2 : 0) + tilt + (variant & 1 ? Math.PI : 0), 2, 0, 1, 0);
+  // 그을음·녹 얼룩
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = 'rgba(40,24,14,.35)';
+  for (let i = 0; i < 4; i++) { const px = ((variant * 37 + i * 53) % 40) - 20, py = ((variant * 17 + i * 29) % 16) - 14; g.fillRect(px, py, 6, 3); }
+  s = { c, ax, ay };
+  wreckCache.set(key, s);
+  return s;
+}

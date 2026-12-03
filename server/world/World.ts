@@ -166,6 +166,25 @@ export class World {
     return { buildings: arr, types };
   }
 
+  /** 건물별 소속 지역 (buildingsPacked 와 같은 순서) */
+  buildingRegionsPacked(): { regions: number[]; ids: string[] } {
+    const ids: string[] = [];
+    const regions = this.gen.buildings.map(b => {
+      if (!b.region) return -1;
+      let i = ids.indexOf(b.region);
+      if (i < 0) { ids.push(b.region); i = ids.length - 1; }
+      return i;
+    });
+    return { regions, ids };
+  }
+
+  /** 잔해 오브젝트 [x, y, w, h, dir] 평탄화 */
+  wrecksPacked(): number[] {
+    const out: number[] = [];
+    for (const w of this.gen.wrecks ?? []) out.push(w.x, w.y, w.w, w.h, w.dir);
+    return out;
+  }
+
   regionIdAt(x: number, y: number): string | null {
     let best: string | null = null, bd = 1e9;
     for (const r of this.gen.regions) {

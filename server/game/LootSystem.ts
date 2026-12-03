@@ -33,7 +33,7 @@ export function initContainers(core: SimCore) {
     const furn = cs.furn ?? (isFurniture(core.get(Math.floor(cs.x), Math.floor(cs.y))) ? core.get(Math.floor(cs.x), Math.floor(cs.y)) : null);
     const [kind, fname] = (furn !== null && FURN_KIND[furn]) || BTYPE_KIND[cs.btype] || ['crate', '상자'];
     const label = BUILDINGS[cs.btype]?.label ?? '';
-    return { id: ID_CONTAINER + idx, idx, x: cs.x, y: cs.y, btype: cs.btype, region: cs.region, furn, kind, name: `${label} ${fname}`.trim(), items: null, searched: false, ver: 0 };
+    return { id: ID_CONTAINER + idx, idx, x: cs.x, y: cs.y, btype: cs.btype, region: cs.region, furn, kind, name: cs.specialty ? `${label} 특산품 ${fname}`.trim() : `${label} ${fname}`.trim(), items: null, searched: false, ver: 0, specialty: !!cs.specialty };
   });
   core.containerGrid.clear();
   core.containers.forEach((c, i) => {
@@ -83,7 +83,7 @@ export function rollLoot(core: SimCore, cont: ContainerEnt, searcher?: Character
   if (!sum) return items;
   let rolls = def.rolls[0] + Math.floor(rng() * (def.rolls[1] - def.rolls[0] + 1));
   // 빈 컨테이너도 일정 확률로 존재 (현실감) — 생존 숙련도가 높으면 추가 뽑기
-  if (rng() < 0.12) rolls = 0;
+  if (rng() < 0.12 && !cont.specialty) rolls = 0;
   if (searcher && rng() < lvBonus(searcher, 'survival') * BAL.progression.effects.survivalExtraRollPerLv) rolls++;
   for (let k = 0; k < rolls; k++) {
     let x = rng() * sum, e = table[0];
@@ -91,6 +91,10 @@ export function rollLoot(core: SimCore, cont: ContainerEnt, searcher?: Character
     const q = e.a + Math.floor(rng() * (e.b - e.a + 1));
     if (hasDurability(e.id)) for (let j = 0; j < q; j++) items.push({ uid: core.uid(), id: e.id, q: 1, d: 35 + Math.floor(rng() * 66) });
     else boxAdd(items, { uid: core.uid(), id: e.id, q });
+  }
+  // 특산품 보장 컨테이너: 특산품이 뽑히지 않았으면 1~2개 넣는다 (컨테이너당 한 번만 생성되므로 무한 파밍 불가)
+  if (cont.specialty && region?.specialty && ITEMS[region.specialty] && !items.some(s => s.id === region.specialty)) {
+    boxAdd(items, { uid: core.uid(), id: region.specialty, q: 1 + Math.floor(rng() * 2) });
   }
   return items;
 }

@@ -83,8 +83,18 @@ export function toast(text: string) {
 }
 
 // 로컬 설정
-export interface Settings { zoom: number; showNames: boolean; volume: number }
+/**
+ * 그래픽 설정은 화면 표현만 바꾼다 — 이동·충돌·시야 판정·밤 어둠의 유무 등 게임 규칙에는 영향이 없다.
+ *  gfx: 장식(풀·바위·나무 장식, 물결) 밀도 / fpsCap: 0 = 모니터 주사율 / renderScale: 내부 해상도 배율(0.5~1)
+ *  lighting: 'high' 부드러운 손전등 원, 'low' 단순 원(어둠 자체는 동일) / shadows: 캐릭터 그림자
+ *  shake: 충돌 화면 흔들림 / camSmooth: 카메라 따라가기 부드러움
+ */
+export interface Settings {
+  zoom: number; showNames: boolean; volume: number;
+  gfx: 'high' | 'medium' | 'low'; fpsCap: number; renderScale: number; lighting: 'high' | 'low'; shadows: boolean; shake: boolean; camSmooth: 'off' | 'normal' | 'strong';
+}
+export const DEFAULT_SETTINGS: Settings = { zoom: 2, showNames: true, volume: 0.6, gfx: 'high', fpsCap: 0, renderScale: 1, lighting: 'high', shadows: true, shake: true, camSmooth: 'normal' };
 export function loadSettings(): Settings {
-  try { return { zoom: 2, showNames: true, volume: 0.6, ...JSON.parse(localStorage.getItem('sk.settings') || '{}') }; } catch { return { zoom: 2, showNames: true, volume: 0.6 }; }
+  try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('sk.settings') || '{}') }; } catch { return { ...DEFAULT_SETTINGS }; }
 }
 export function saveSettings(s: Settings) { try { localStorage.setItem('sk.settings', JSON.stringify(s)); } catch { /* 저장 불가 환경 */ } }

@@ -191,6 +191,10 @@ export type S2C =
       overview: string; ow: number; oh: number; overviewScale: number;
       /** 건물 메타: [x, y, w, h, typeIndex, doorX, doorY] 평탄화 배열 */
       buildings: number[]; buildingTypes: string[];
+      /** Phase 2.5 (추가 필드, 없으면 무시): 건물 순서대로 소속 지역 ID 인덱스(-1 = 지역 밖), regionIds 는 그 인덱스 표 */
+      buildingRegions?: number[]; regionIds?: string[];
+      /** Phase 2.5: 버려진 차량 잔해 — [x, y, w, h, dir(0=가로 1=세로)] 평탄화. 1대 = 렌더 오브젝트 1개, 충돌은 같은 칸의 WRECK 타일 */
+      wrecks?: number[];
       sessionSec: number; elapsed: number; spawned: boolean;
       /** 지도 출처: 'procedural'(손입력 근사 + 절차 생성) | 'real'(OSM·NE·SGIS 전처리 기반) */
       mapSource: 'procedural' | 'real'; attribution: string;

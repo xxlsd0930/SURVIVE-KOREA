@@ -37,7 +37,9 @@ export class MatchManager {
     if (this.rooms.size >= MAX_ROOMS) return `서버가 가득 찼습니다 (최대 ${MAX_ROOMS}개). 잠시 후 다시 시도하세요.`;
     const name = rawName.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 30) || `${conn.profile!.name}의 서버`;
     const pub = mode === 'multi' ? isPublic : false;
-    const room = new Room({ id: crypto.randomUUID().slice(0, 8), name, mode, isPublic: pub, code: this.newCode() });
+    // 테스트·재현용 고정 시드 (SK_SEED=12345). 일반 실행에서는 설정하지 않으며 방마다 무작위 시드
+    const fixedSeed = Number(process.env.SK_SEED);
+    const room = new Room({ id: crypto.randomUUID().slice(0, 8), name, mode, isPublic: pub, code: this.newCode(), ...(Number.isInteger(fixedSeed) && fixedSeed > 0 ? { seed: fixedSeed } : {}) });
     this.rooms.set(room.id, room);
     this.byCode.set(room.code, room);
     room.start();

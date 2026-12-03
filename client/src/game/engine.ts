@@ -8,7 +8,7 @@
 // 위치가 반복적으로 튀기 쉽다. 보간은 입력 지연(≈ RTT/2 + 60ms)만 생기고 튀지 않는다.
 import { T, TILES, isRoadLike, isFurniture } from '../../../shared/tiles';
 import { CHUNK, CHUNKS_X, CHUNKS_Y, WORLD_W, WORLD_H, PLAYER_RADIUS, TICK_HZ, MAP_SCALE } from '../../../shared/constants';
-import { moveCircle } from '../../../shared/physics';
+import { moveCircle, lineClear } from '../../../shared/physics';
 import { footSpeed } from '../../../shared/movement';
 import type { S2C, EntSnap } from '../../../shared/protocol';
 import { TW, TH, HW, HH, toIso, fromIso, screenToWorldDir, worldAngleToDir8, hash2 } from './iso';
@@ -16,7 +16,7 @@ import {
   groundSprite, wallSprite, fenceSprite, barricadeSprite, cliffSprite, treeSprite, rockSprite, bushSprite, signSprite, charAtlas,
   CHAR_W, CHAR_H, WALL_H, WALL_LOW, BUILDING_STYLE, GROUND, paletteFor, furnitureSprite, wreckSprite, dropSprite, targetSprite, FURN_H,
 } from './art';
-import { drawVehicle, VEH, vehName } from './vehicles';
+import { drawVehicle, VEH, vehName, wreckCarSprite } from './vehicles';
 import { net } from '../net';
 import { setState, getState, toast, loadSettings } from '../store';
 import { act, closeBox, useSoundFor } from '../actions';
@@ -33,6 +33,17 @@ interface Other { id: number; n: string; buf: Sample[]; x: number; y: number; a:
 interface Veh { id: number; s: string; buf: Sample[]; x: number; y: number; a: number; sp: number; h: number; f: number; dr?: number; oc: number[]; lastSeen: number }
 interface WorldObj { id: number; k: 'c' | 'd' | 't'; x: number; y: number; s?: string; n?: string; f: number; h: number; lastSeen: number; hitT: number }
 interface PendingInput { seq: number; mx: number; my: number; run: boolean }
+/** 잔해 오브젝트 (gameStart.wrecks) */
+interface Wreck { x: number; y: number; w: number; h: number; dir: number; cx: number; cy: number; v: number }
+/**
+ * 청크별 정적 오브젝트 캐시 항목 (Phase 2.5-C). 청크가 도착·변경될 때 한 번만 만든다.
+ * 매 프레임 화면 안 타일 전체를 훑고 클로저를 만들던 방식을 대체한다.
+ */
+const enum SK { WALL, FURN, SPR, DECOR_TREE, DECOR_SMALL, SIGN, WATER, WRECK_TILE }
+interface SItem { kind: SK; x: number; y: number; sx: number; sy: number; key: number; spr: HTMLCanvasElement | null; spr2: HTMLCanvasElement | null; dx: number; dy: number; bi: number; h: number; wl: boolean; wr: boolean; fade: number }
+/** 프레임마다 재사용하는 그리기 레코드 (클로저·객체 생성 없음) */
+const enum DK { SPR, WALL, FURN, SIGN, DROP, TARGET, VEH, CHAR, ME, WRECK }
+interface DRec { k: number; kind: DK; it: SItem | null; ref: any; alpha: number; sx: number; sy: number; spr: CanvasImageSource | null }
 interface Fx { x: number; y: number; text?: string; color: string; t0: number; dur: number; kind: string; item?: string }
 export interface Target { kind: 'c' | 'd' | 'v'; id: number; label: string; x: number; y: number }
 
@@ -98,6 +109,25 @@ export class Engine {
   lastSnapAt = 0;
   snapCount = 0;
   fps = 0; private frames = 0; private fpsT = 0;
+  // ---- Phase 2.5-C 성능·카메라 ----
+  /** 프레임 간격·그리기 CPU 시간 기록 (최근 600프레임) — F3 모니터에서 평균·p95·p99·1% low 계산 */
+  private ft = new Float32Array(600); private ftN = 0; private ftI = 0;
+  private dt = new Float32Array(600); private dtN = 0; private dtI = 0;
+  private lastDrawAt = 0;
+  renderObjs = 0; chunkBuilds = 0; staticBuilds = 0;
+  private staticByChunk = new Map<number, SItem[]>();
+  private wrecksByChunk = new Map<number, Wreck[]>();
+  wreckCount = 0;
+  private recs: DRec[] = []; private recN = 0;
+  zoomTarget = 2;
+  rs = 1; // 내부 해상도 배율 (설정 renderScale)
+  get ez() { return this.zoom * this.rs; }
+  private predPrev = { x: 0, y: 0 }; private predAt = 0;
+  private look = { x: 0, y: 0 };
+  private lastView = { x: 0, y: 0 }; private viewSpeed = 0;
+  private nightKey = ''; private snapGaps = new Float32Array(100); private snapN = 0; private snapI = 0;
+  /** 상호작용 후보 순환(Q) 오프셋, 후보 목록 */
+  private cycle = 0; candidates: Target[] = []; targetWhy: string | null = null;
   private raf = 0; private inputTimer: any = 0; private chunkTimer: any = 0;
   private offs: (() => void)[] = [];
   private dark: HTMLCanvasElement;
@@ -109,7 +139,7 @@ export class Engine {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d')!;
     this.gs = gs;
-    this.zoom = loadSettings().zoom;
+    this.zoom = this.zoomTarget = loadSettings().zoom;
     this.dark = document.createElement('canvas');
     this.overview = b64ToBytes(gs.overview);
     this.overviewCanvas = renderOverview(this.overview, gs.ow, gs.oh);
@@ -123,6 +153,14 @@ export class Engine {
         if (!this.buildingsByChunk.has(key)) this.buildingsByChunk.set(key, []);
         this.buildingsByChunk.get(key)!.push(k);
       }
+    }
+    // 잔해: 1대 = 렌더 오브젝트 1개. 충돌은 서버 WRECK 타일(같은 칸)
+    const Wk = gs.wrecks || [];
+    for (let i = 0; i + 4 < Wk.length; i += 5) {
+      const wr: Wreck = { x: Wk[i], y: Wk[i + 1], w: Wk[i + 2], h: Wk[i + 3], dir: Wk[i + 4], cx: Wk[i] + Wk[i + 2] / 2, cy: Wk[i + 1] + Wk[i + 3] / 2, v: hash2(Wk[i], Wk[i + 1]) };
+      const key = Math.floor(wr.cx / CHUNK) + Math.floor(wr.cy / CHUNK) * CHUNKS_X;
+      let a = this.wrecksByChunk.get(key); if (!a) this.wrecksByChunk.set(key, (a = [])); a.push(wr);
+      this.wreckCount++;
     }
     this.spawned = gs.spawned;
     this.offs.push(net.on('chunk', (m) => this.onChunk(m)));
@@ -156,8 +194,13 @@ export class Engine {
     if (!c) return -1; // 미로드
     return c.t[(y & 31) * CHUNK + (x & 31)];
   };
-  /** 예측용: 미로드 청크는 통과 가능으로 취급 (서버가 최종 판정) */
-  private predGet = (x: number, y: number) => { const t = this.tileAt(x, y); return t < 0 ? T.GRASS : t; };
+  /**
+   * 예측용 타일. 미로드 청크는 막힘(ROCK)으로 취급한다 (Phase 2.5-C 검토 결과):
+   * 예전처럼 통과 가능(GRASS)으로 두면 청크가 늦게 오는 동안 예측 위치가 벽·물 속으로 들어갔다가
+   * 서버 위치로 되돌아가며 튄다. 막힘으로 두면 예측이 잠시 멈추고 서버 스냅샷이 위치를 맞춘다(튀지 않음).
+   * 내 주변 청크는 출생 직후 가장 먼저 요청되므로 실제 플레이에서 멈춤은 거의 생기지 않는다.
+   */
+  private predGet = (x: number, y: number) => { const t = this.tileAt(x, y); return t < 0 ? T.ROCK : t; };
 
   // ---------------- 네트워크 ----------------
   private onChunk(m: Extract<S2C, { t: 'chunk' }>) {
@@ -165,11 +208,22 @@ export class Engine {
     this.chunks.set(m.k, { t: b64ToBytes(m.d), v: m.v });
     if (this.lastKey === m.k) this.lastKey = -1;
     const cx = m.k % CHUNKS_X, cy = Math.floor(m.k / CHUNKS_X);
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) this.chunkCanvas.delete((cx + dx) + (cy + dy) * CHUNKS_X);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const k = (cx + dx) + (cy + dy) * CHUNKS_X; this.chunkCanvas.delete(k); this.staticByChunk.delete(k); }
+    // 청크 데이터 상한: 멀리 떨어진 청크부터 버린다 (1청크 = 1KB, 상한 1500 ≈ 1.5MB). 다시 오면 재요청
+    if (this.chunks.size > Engine.CHUNK_DATA_MAX) {
+      const p = this.viewPos();
+      const far = [...this.chunks.keys()].map(k => [k, Math.hypot(((k % CHUNKS_X) + 0.5) * CHUNK - p.x, (Math.floor(k / CHUNKS_X) + 0.5) * CHUNK - p.y)] as [number, number]).sort((a, b) => b[1] - a[1]);
+      for (let i = 0; i < far.length && this.chunks.size > Engine.CHUNK_DATA_MAX * 0.9; i++) { const k = far[i][0]; this.chunks.delete(k); this.staticByChunk.delete(k); this.chunkCanvas.delete(k); }
+      this.lastKey = -1;
+    }
   }
+  static CHUNK_DATA_MAX = 1500;
+  /** 지면 프리렌더 캔버스 상한 (1장 ≈ 1024x514x4 = 2.1MB). 줌 1 화면이 약 20장을 쓴다 */
+  static CHUNK_CANVAS_MAX = 40;
 
   private onSnap(m: Snap) {
     const now = performance.now();
+    if (this.lastSnapAt) { this.snapGaps[this.snapI] = now - this.lastSnapAt; this.snapI = (this.snapI + 1) % 100; this.snapN = Math.min(100, this.snapN + 1); }
     this.lastSnapAt = now;
     this.snapCount++;
     this.day = m.day;
@@ -186,7 +240,8 @@ export class Engine {
     const resync = (!wasSpawned && this.spawned) || (wasVeh != null && this.myVeh == null) || (!wasAlive && this.alive);
     if (resync) {
       this.pred.x = m.me.x; this.pred.y = m.me.y; this.offset.x = this.offset.y = 0; this.pendingInputs = [];
-      if (!wasSpawned || (!wasAlive && this.alive)) { this.cam.x = m.me.x; this.cam.y = m.me.y; }
+      this.predPrev.x = m.me.x; this.predPrev.y = m.me.y;
+      if (!wasSpawned || (!wasAlive && this.alive)) { this.cam.x = m.me.x; this.cam.y = m.me.y; this.look.x = this.look.y = 0; }
     }
     if (this.myVeh != null && wasVeh == null) { this.pendingInputs = []; sfx.play('enter'); }
     if (this.myVeh == null && wasVeh != null) sfx.play('exit');
@@ -197,12 +252,13 @@ export class Engine {
       for (const p of this.pendingInputs) ({ x, y } = this.applyMove(x, y, p));
       const ex = this.pred.x - x, ey = this.pred.y - y;
       this.predErr = Math.hypot(ex, ey);
-      if (this.predErr > 3) { this.offset.x = 0; this.offset.y = 0; }
-      else { this.offset.x += ex; this.offset.y += ey; }
+      if (this.predErr > 3) { this.offset.x = 0; this.offset.y = 0; this.predPrev.x = x; this.predPrev.y = y; }
+      else { this.offset.x += ex; this.offset.y += ey; this.predPrev.x -= ex; this.predPrev.y -= ey; }
       this.pred.x = x; this.pred.y = y;
     } else if (this.myVeh != null || !this.alive) {
       this.lastAck = m.ack; this.pendingInputs = [];
       this.pred.x = m.me.x; this.pred.y = m.me.y; this.offset.x = this.offset.y = 0;
+      this.predPrev.x = m.me.x; this.predPrev.y = m.me.y;
     }
     // 엔티티
     const seenP = new Set<number>(), seenV = new Set<number>(), seenO = new Set<string>();
@@ -264,7 +320,7 @@ export class Engine {
     if (m.kind === 'hit') for (const o of this.objs.values()) if (o.k === 't' && Math.hypot(o.x - m.x, o.y - m.y) < 1.2) o.hitT = now;
     if (m.kind === 'special' && m.item && !text) text = data.itemNames[m.item];
     if (text || m.kind === 'crash' || m.kind === 'hit') this.fx.push({ x: m.x, y: m.y, text, color: COL[m.kind] || '#eee', t0: now, dur: m.kind === 'special' ? 3.2 : 1.6, kind: m.kind, item: m.item });
-    if (m.kind === 'crash' && (m.id === this.meId || this.myVeh != null)) this.shake = 0.35;
+    if (m.kind === 'crash' && (m.id === this.meId || this.myVeh != null) && loadSettingsCached().shake) this.shake = 0.35;
     if (this.fx.length > 40) this.fx.splice(0, this.fx.length - 40);
   }
   shake = 0;
@@ -286,7 +342,7 @@ export class Engine {
     // 조준 각도: 마우스 → 월드
     const p = this.renderPos();
     const ps = this.worldToScreen(p.x, p.y);
-    const w = fromIso((this.mouse.x - ps.x) / this.zoom, (this.mouse.y - (ps.y - 14 * this.zoom)) / this.zoom);
+    const w = fromIso((this.mouse.x - ps.x) / this.ez, (this.mouse.y - (ps.y - 14 * this.ez)) / this.ez);
     this.aim = Math.atan2(w.y, w.x);
     const aim = Math.round(this.aim * 1000) / 1000;
     if (!this.alive) { net.send({ t: 'input', seq: ++this.seq, mx: 0, my: 0, run: false, aim }); return; }
@@ -311,6 +367,9 @@ export class Engine {
     this.pendingInputs.push(inp);
     if (this.pendingInputs.length > 120) this.pendingInputs.splice(0, this.pendingInputs.length - 120);
     const np = this.applyMove(this.pred.x, this.pred.y, inp);
+    // 화면 표시는 직전 예측 위치 → 새 예측 위치를 한 틱(50ms) 동안 보간한다 (20Hz 계단식 이동 떨림 제거)
+    const vp = this.viewPos();
+    this.predPrev.x = vp.x - this.offset.x; this.predPrev.y = vp.y - this.offset.y; this.predAt = performance.now();
     this.pred.x = np.x; this.pred.y = np.y;
     const moving = mx !== 0 || my !== 0;
     this.myMove = moving ? (run && this.cr ? 2 : 1) : 0;
@@ -318,8 +377,14 @@ export class Engine {
   }
 
   private requestChunks() {
-    const p = this.spawned ? this.renderPos() : this.cam;
-    const vw = this.canvas.width / this.zoom, vh = this.canvas.height / this.zoom;
+    const p0 = this.spawned ? this.renderPos() : this.cam;
+    // 진행 방향 미리 받기: 차량은 속도×1.5초, 도보 달리기는 속도×1초 앞을 중심으로 요청한다
+    let lx = 0, ly = 0;
+    const mv = this.myVeh != null ? this.vehicles.get(this.myVeh) : null;
+    if (mv) { const lead = Math.min(40, Math.abs(mv.sp) * 1.5); lx = Math.cos(mv.a) * lead * Math.sign(mv.sp || 1); ly = Math.sin(mv.a) * lead * Math.sign(mv.sp || 1); }
+    else if (this.viewSpeed > 0.5) { lx = Math.cos(this.myAngle) * this.viewSpeed; ly = Math.sin(this.myAngle) * this.viewSpeed; }
+    const p = { x: p0.x + lx, y: p0.y + ly };
+    const vw = this.canvas.width / this.ez, vh = this.canvas.height / this.ez;
     const rx = (vw / HW + vh / HH) / 2 + CHUNK;
     const cx0 = Math.max(0, Math.floor((p.x - rx) / CHUNK)), cx1 = Math.min(CHUNKS_X - 1, Math.floor((p.x + rx) / CHUNK));
     const cy0 = Math.max(0, Math.floor((p.y - rx) / CHUNK)), cy1 = Math.min(CHUNKS_Y - 1, Math.floor((p.y + rx) / CHUNK));
@@ -330,7 +395,7 @@ export class Engine {
       if (this.chunks.has(k)) continue;
       const pt = this.pending.get(k);
       if (pt && now - pt < 3000) continue;
-      const d = Math.hypot((cx + 0.5) * CHUNK - p.x, (cy + 0.5) * CHUNK - p.y);
+      const d = Math.hypot((cx + 0.5) * CHUNK - p0.x, (cy + 0.5) * CHUNK - p0.y);
       want.push([k, d]);
     }
     want.sort((a, b) => a[1] - b[1]);
@@ -339,20 +404,40 @@ export class Engine {
   }
 
   // ---------------- 상호작용 ----------------
-  /** 가장 가까운 상호작용 대상 (상자·드롭 우선, 그다음 차량) */
+  /**
+   * 상호작용 대상 (Phase 2.5-A): 서버 checkReach 와 같은 조건(거리 ≤ 2.2, lineClear 벽 차단)으로 후보를 고른다.
+   * - 조사 가능(미조사 > 조사됨 > 빈 상자) → 거리 순. Q 로 후보를 순환.
+   * - 닿지 않는 가장 가까운 상자가 있으면 그 이유(너무 멂 / 벽 너머)를 targetWhy 로 알려 준다.
+   */
   private findTarget(): Target | null {
-    if (!this.spawned || !this.alive || this.myVeh != null) return null;
+    this.targetWhy = null;
+    if (!this.spawned || !this.alive || this.myVeh != null) { this.candidates = []; return null; }
     const p = this.renderPos();
-    let best: Target | null = null, bd = 1e9;
+    const get = (x: number, y: number) => { const t = this.tileAt(x, y); return t < 0 ? T.WALL : t; };
+    const cands: { t: Target; score: number }[] = [];
+    let near: { d: number; why: string } | null = null;
     for (const o of this.objs.values()) {
       if (o.k === 't') continue;
       const d = Math.hypot(o.x - p.x, o.y - p.y);
-      if (d > REACH_BOX || d >= bd) continue;
-      bd = d;
+      if (d > REACH_BOX + 1.5) continue;
+      const clear = lineClear(get, p.x, p.y, o.x, o.y);
+      if (d > REACH_BOX || !clear) {
+        if (o.k === 'c' && !(o.f & 2) && (!near || d < near.d)) near = { d, why: !clear ? '상자가 벽 너머에 있습니다 — 입구 쪽으로 돌아가세요' : '조금 더 가까이 가야 합니다' };
+        continue;
+      }
       const name = o.k === 'd' ? (o.n || '떨어진 물건') : (CONTAINER_NAME[o.s || ''] || FURN_KEY_NAME(this.tileAt(Math.floor(o.x), Math.floor(o.y))) || '상자');
-      best = { kind: o.k as 'c' | 'd', id: o.id, label: name, x: o.x, y: o.y };
+      const state = (o.f & 2) ? 2 : (o.f & 1) ? 1 : 0; // 0 미조사, 1 조사됨(내용 있음), 2 비었음
+      const label = state === 2 ? `${name} · 비었음` : state === 1 ? `${name} · 조사함` : name;
+      cands.push({ t: { kind: o.k as 'c' | 'd', id: o.id, label, x: o.x, y: o.y }, score: state * 10 + d });
     }
-    if (best) return best;
+    cands.sort((a, b) => a.score - b.score);
+    this.candidates = cands.map(c => c.t);
+    if (this.candidates.length) {
+      const i = this.cycle % this.candidates.length;
+      return this.candidates[i];
+    }
+    if (near) this.targetWhy = near.why;
+    let best: Target | null = null, bd = 1e9;
     for (const v of this.vehicles.values()) {
       const d = this.distToVehicle(v, p.x, p.y);
       if (d > REACH_VEH || d >= bd) continue;
@@ -361,6 +446,8 @@ export class Engine {
     }
     return best;
   }
+  /** 겹친 상자들 사이에서 다음 후보로 */
+  cycleTarget() { if (this.candidates.length > 1) { this.cycle = (this.cycle + 1) % this.candidates.length; this.target = this.findTarget(); } }
   distToVehicle(v: { x: number; y: number; a: number; s: string }, x: number, y: number) {
     const info = VEH[v.s] || VEH.sedan;
     const L = info.len * MAP_SCALE / 2, Wd = info.wid * MAP_SCALE / 2;
@@ -381,7 +468,7 @@ export class Engine {
     const st = getState();
     if (this.myVeh != null) { setState({ vehMenu: st.vehMenu === this.myVeh ? null : this.myVeh }); return; }
     const t = this.target;
-    if (!t) { toast('주변에 조사할 것이 없습니다'); return; }
+    if (!t) { toast(this.targetWhy || '주변에 조사할 것이 없습니다'); return; }
     if (t.kind === 'v') { setState({ vehMenu: st.vehMenu === t.id ? null : t.id }); return; }
     sfx.play('open', 0.6);
     act({ k: 'search', box: { t: t.kind, id: t.id } });
@@ -415,6 +502,7 @@ export class Engine {
       case 'Tab': if (st.invOpen && st.box) closeBox(); setState({ invOpen: !st.invOpen, craftOpen: false }); break;
       case 'KeyK': setState({ craftOpen: !st.craftOpen, invOpen: false }); break;
       case 'KeyE': if (this.alive) this.interact(); break;
+      case 'KeyQ': if (this.alive) this.cycleTarget(); break;
       case 'KeyF': if (this.alive) this.toggleVehicle(); break;
       case 'KeyH': if (this.myVeh != null) act({ k: 'horn' }, { quiet: true }); else toast('경적은 차량에 탑승했을 때만 쓸 수 있습니다'); break;
       case 'KeyR': toast('탄약은 공격할 때 자동으로 장전됩니다'); break;
@@ -436,7 +524,7 @@ export class Engine {
   }
   private onKeyUp = (e: KeyboardEvent) => { this.keys.delete(e.code); };
   private onMouseMove = (e: MouseEvent) => { const r = this.canvas.getBoundingClientRect(); this.mouse.x = (e.clientX - r.left) * (this.canvas.width / r.width); this.mouse.y = (e.clientY - r.top) * (this.canvas.height / r.height); };
-  private onWheel = (e: WheelEvent) => { if (getState().showMap) return; this.zoom = Math.max(1, Math.min(3, this.zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12))); };
+  private onWheel = (e: WheelEvent) => { if (getState().showMap) return; this.zoomTarget = Math.max(1, Math.min(3, this.zoomTarget * (e.deltaY < 0 ? 1.12 : 1 / 1.12))); };
   private onMouseDown = (e: MouseEvent) => {
     // 캔버스에서만 수신 → HUD/인벤토리 위 클릭은 여기로 오지 않는다
     if (e.button !== 0) return;
@@ -470,9 +558,12 @@ export class Engine {
     this.canvas.removeEventListener('mousedown', this.onMouseDown);
   }
   resize() {
-    this.canvas.width = Math.floor(this.canvas.clientWidth) || window.innerWidth;
-    this.canvas.height = Math.floor(this.canvas.clientHeight) || window.innerHeight;
+    this.rs = Math.max(0.5, Math.min(1, loadSettings().renderScale || 1));
+    this.canvas.width = Math.floor((this.canvas.clientWidth || window.innerWidth) * this.rs);
+    this.canvas.height = Math.floor((this.canvas.clientHeight || window.innerHeight) * this.rs);
+    this.canvas.style.imageRendering = this.rs < 1 ? 'pixelated' : '';
     this.dark.width = this.canvas.width; this.dark.height = this.canvas.height;
+    this.nightKey = '';
   }
 
   // ---------------- 좌표 ----------------
@@ -480,9 +571,16 @@ export class Engine {
     if (this.myVeh != null) { const v = this.vehicles.get(this.myVeh); if (v) return { x: v.x, y: v.y }; }
     return { x: this.pred.x + this.offset.x, y: this.pred.y + this.offset.y };
   }
+  /** 화면 표시 위치: 내 캐릭터는 예측 위치를 틱 사이 보간 (게임 판정에는 renderPos 를 쓴다) */
+  viewPos() {
+    if (this.myVeh != null) { const v = this.vehicles.get(this.myVeh); if (v) return { x: v.x, y: v.y }; }
+    if (!this.predAt) return { x: this.pred.x + this.offset.x, y: this.pred.y + this.offset.y };
+    const f = Math.min(1, (performance.now() - this.predAt) / (1000 / TICK_HZ));
+    return { x: this.predPrev.x + (this.pred.x - this.predPrev.x) * f + this.offset.x, y: this.predPrev.y + (this.pred.y - this.predPrev.y) * f + this.offset.y };
+  }
   worldToScreen(x: number, y: number) {
     const a = toIso(x, y), c = toIso(this.cam.x, this.cam.y);
-    return { x: (a.sx - c.sx) * this.zoom + this.canvas.width / 2, y: (a.sy - c.sy) * this.zoom + this.canvas.height / 2 };
+    return { x: (a.sx - c.sx) * this.ez + this.canvas.width / 2, y: (a.sy - c.sy) * this.ez + this.canvas.height / 2 };
   }
 
   // ---------------- 지면 청크 프리렌더 ----------------
@@ -537,6 +635,11 @@ export class Engine {
   // ---------------- 렌더링 ----------------
   private frame = (now: number) => {
     if (this.destroyed) return;
+    const set = loadSettingsCached();
+    // FPS 상한 (설정). 0 = 모니터 주사율
+    if (set.fpsCap > 0 && this.lastDrawAt && now - this.lastDrawAt < 1000 / set.fpsCap - 1) { this.raf = requestAnimationFrame(this.frame); return; }
+    if (this.lastDrawAt) { this.ft[this.ftI] = now - this.lastDrawAt; this.ftI = (this.ftI + 1) % 600; this.ftN = Math.min(600, this.ftN + 1); }
+    this.lastDrawAt = now;
     const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
     this.frames++;
@@ -544,23 +647,41 @@ export class Engine {
     const k = Math.exp(-dt / 0.1);
     this.offset.x *= k; this.offset.y *= k;
     this.updateOthers(now, dt);
-    const p = this.renderPos();
+    // 줌 보간
+    if (Math.abs(this.zoomTarget - this.zoom) > 0.001) this.zoom += (this.zoomTarget - this.zoom) * (1 - Math.exp(-dt / 0.08)); else this.zoom = this.zoomTarget;
+    const p = this.viewPos();
+    // 실제 이동 속도(타일/초) — 걷기 애니메이션 속도를 맞추는 데 쓴다
+    if (dt > 0) { const sp = Math.hypot(p.x - this.lastView.x, p.y - this.lastView.y) / dt; this.viewSpeed += (Math.min(sp, 30) - this.viewSpeed) * Math.min(1, dt * 12); }
+    this.lastView.x = p.x; this.lastView.y = p.y;
     if (this.spawned) {
-      const ck = 1 - Math.exp(-dt / (this.myVeh != null ? 0.05 : 0.08));
-      this.cam.x += (p.x - this.cam.x) * ck; this.cam.y += (p.y - this.cam.y) * ck;
+      // 운전 중 진행 방향 앞쪽을 더 보여 준다 (속도 비례, 최대 6타일, 부드럽게)
+      const mv = this.myVeh != null ? this.vehicles.get(this.myVeh) : null;
+      const lead = mv ? Math.max(-2, Math.min(6, mv.sp * 0.35)) : 0;
+      const tx = mv ? Math.cos(mv.a) * lead : 0, ty = mv ? Math.sin(mv.a) * lead : 0;
+      const lk = 1 - Math.exp(-dt / 0.6);
+      this.look.x += (tx - this.look.x) * lk; this.look.y += (ty - this.look.y) * lk;
+      const tc = set.camSmooth === 'off' ? 0 : (set.camSmooth === 'strong' ? 2 : 1) * (this.myVeh != null ? 0.06 : 0.07);
+      const ck = tc <= 0 ? 1 : 1 - Math.exp(-dt / tc);
+      this.cam.x += (p.x + this.look.x - this.cam.x) * ck; this.cam.y += (p.y + this.look.y - this.cam.y) * ck;
     }
-    this.myAnimT += dt * (this.myMove === 2 ? 11 : this.myMove === 1 ? 7 : 0);
+    // 걷기 애니메이션: 실제 이동 속도에 맞춘다 (걷기 2.6타일/초 = 초당 7프레임)
+    this.myAnimT += dt * (this.myMove ? Math.max(4, this.viewSpeed * (7 / 2.6)) : 0);
     // 상호작용 대상 & 프롬프트
     this.target = this.findTarget();
     let prompt: string | null = null;
+    const job = getState().self?.job;
     if (this.myVeh != null) prompt = 'F — 하차 · E — 차량 메뉴 · H — 경적';
-    else if (this.target) prompt = this.target.kind === 'v' ? `F — ${this.target.label} 탑승 · E — 차량 메뉴` : `E — 조사하기 (${this.target.label})`;
+    else if (job) prompt = `${job.label} 중… 움직이면 취소됩니다`;
+    else if (this.target) prompt = this.target.kind === 'v' ? `F — ${this.target.label} 탑승 · E — 차량 메뉴` : `E — 조사하기 (${this.target.label})${this.candidates.length > 1 ? ` · Q — 다음 대상 (${(this.cycle % this.candidates.length) + 1}/${this.candidates.length})` : ''}`;
+    else if (this.targetWhy) prompt = this.targetWhy;
     if (prompt !== this.lastPrompt) { this.lastPrompt = prompt; setState({ prompt }); }
     // 엔진음
     const myV = this.myVeh != null ? this.vehicles.get(this.myVeh) : null;
     sfx.engine(myV ? myV.sp : 0, !!myV && myV.dr != null && !(myV.f & 2));
     this.shake = Math.max(0, this.shake - dt);
+    const t0 = performance.now();
     this.draw(now);
+    this.dt[this.dtI] = performance.now() - t0; this.dtI = (this.dtI + 1) % 600; this.dtN = Math.min(600, this.dtN + 1);
     this.raf = requestAnimationFrame(this.frame);
   };
 
@@ -579,33 +700,94 @@ export class Engine {
     for (const v of this.vehicles.values()) interp(v.buf, v.id === this.myVeh ? 60 : 100, v);
   }
 
+  /** 청크 정적 오브젝트 목록 (벽·가구·암벽·울타리·바리케이드·나무·장식·간판·물결) — 청크 도착/변경 시 1회 */
+  private buildStatic(key: number): SItem[] | null {
+    const cd = this.chunks.get(key);
+    if (!cd) return null;
+    this.staticBuilds++;
+    const bx = (key % CHUNKS_X) * CHUNK, by = Math.floor(key / CHUNKS_X) * CHUNK;
+    const out: SItem[] = [];
+    const hasWreckObjs = this.wreckCount > 0;
+    const mk = (kind: SK, x: number, y: number, spr: HTMLCanvasElement | null, dx: number, dy: number, h: number, kOff = 0, fade = 1): SItem =>
+      ({ kind, x, y, sx: (x - y) * HW, sy: (x + y) * HH, key: x + y + 1 + kOff, spr, spr2: null, dx, dy, bi: -1, h, wl: false, wr: false, fade });
+    for (let ly = 0; ly < CHUNK; ly++) for (let lx = 0; lx < CHUNK; lx++) {
+      const x = bx + lx, y = by + ly;
+      const tile = cd.t[ly * CHUNK + lx];
+      const h = hash2(x, y);
+      if (tile === T.WATER || tile === T.DEEP || tile === T.FLOOD) { if ((h % 9) === 0) out.push(mk(SK.WATER, x, y, null, 0, 0, h)); continue; }
+      if (tile === T.WALL) {
+        const it = mk(SK.WALL, x, y, null, 0, 0, h);
+        it.bi = this.buildingAt(x, y);
+        it.wl = this.tileAt(x, y + 1) !== T.WALL && (h & 1) === 0; it.wr = this.tileAt(x + 1, y) !== T.WALL && (h & 2) === 0;
+        out.push(it);
+      } else if (isFurniture(tile)) {
+        out.push(mk(SK.FURN, x, y, furnitureSprite(tile, h), -HW, -FURN_H, h, -0.2));
+      } else if (tile === T.WRECK) {
+        if (!hasWreckObjs) { const spr = wreckSprite(h); out.push(mk(SK.WRECK_TILE, x, y, spr, -spr.width / 2, -(spr.height - TH), h, 0, 0.5)); }
+      } else if (tile === T.ROCK) {
+        const spr = cliffSprite(h % 6); out.push(mk(SK.SPR, x, y, spr, -HW, -(spr.height - TH), h, 0, 0.35));
+      } else if (tile === T.FENCE) {
+        const spr = fenceSprite(); out.push(mk(SK.SPR, x, y, spr, -HW, -(spr.height - TH), h, 0, 1));
+      } else if (tile === T.BARRICADE) {
+        const spr = barricadeSprite(); out.push(mk(SK.SPR, x, y, spr, -HW, -(spr.height - TH), h, 0, 0.5));
+      } else if (tile === T.FOREST && (h % 3) === 0) {
+        out.push(mk(SK.DECOR_TREE, x, y, treeSprite(h % 8), -HW, HH - 48, h, 0, 0.3));
+      } else if (tile === T.MOUNTAIN && (h % 5) === 0) {
+        const isTree = (h % 10) === 0;
+        out.push(mk(isTree ? SK.DECOR_TREE : SK.DECOR_SMALL, x, y, isTree ? treeSprite(3 + 4 * (h % 2)) : rockSprite(h % 4), -HW, HH - (isTree ? 48 : 22), h, 0, 0.35));
+      } else if (tile === T.GRASS && (h % 37) === 0) {
+        const isTree = (h % 74) === 0;
+        out.push(mk(isTree ? SK.DECOR_TREE : SK.DECOR_SMALL, x, y, isTree ? treeSprite(h % 3) : bushSprite(h % 2), -HW, HH - (isTree ? 48 : 18), h, 0, isTree ? 0.3 : 1));
+      } else if (tile === T.DOOR) {
+        const bi = this.buildingAt(x, y);
+        if (bi >= 0) {
+          const b = this.buildings[bi];
+          const lab = b.type === 'apartment' ? [`${101 + (b.idx % 12)}동`, '#4a4a46'] as [string, string] : b.type === 'house' ? null : SIGN_LABEL[b.type];
+          if (lab) { const spr = signSprite(lab[0], lab[1]); const it = mk(SK.SIGN, x, y, spr, -spr.width / 6, -WALL_H + 2, h, 0.01, 0.35); it.bi = bi; out.push(it); }
+        }
+      }
+    }
+    return out;
+  }
+
+  private rec(k: number, kind: DK, it: SItem | null, ref: any, alpha: number, sx: number, sy: number, spr: CanvasImageSource | null) {
+    let r = this.recs[this.recN];
+    if (!r) { r = { k: 0, kind: DK.SPR, it: null, ref: null, alpha: 1, sx: 0, sy: 0, spr: null }; this.recs[this.recN] = r; }
+    r.k = k; r.kind = kind; r.it = it; r.ref = ref; r.alpha = alpha; r.sx = sx; r.sy = sy; r.spr = spr;
+    this.recN++;
+  }
+
   private draw(now: number) {
-    const ctx = this.ctx, W = this.canvas.width, H = this.canvas.height, z = this.zoom;
+    const ctx = this.ctx, W = this.canvas.width, H = this.canvas.height, z = this.ez;
     const t = now / 1000;
+    const set = loadSettingsCached();
+    const low = set.gfx === 'low', med = set.gfx === 'medium';
     ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = '#07090b';
     ctx.fillRect(0, 0, W, H);
     const camIso = toIso(this.cam.x, this.cam.y);
     const sh = this.shake > 0 ? this.shake * 10 : 0;
-    const ox = W / 2 - camIso.sx * z + (sh ? (Math.random() - 0.5) * sh : 0), oy = H / 2 - camIso.sy * z + (sh ? (Math.random() - 0.5) * sh : 0);
+    // 화면 좌표를 정수 픽셀에 맞춰 스프라이트 떨림(서브픽셀 번짐)을 막는다
+    const ox = Math.round(W / 2 - camIso.sx * z + (sh ? (Math.random() - 0.5) * sh : 0)), oy = Math.round(H / 2 - camIso.sy * z + (sh ? (Math.random() - 0.5) * sh : 0));
     ctx.setTransform(z, 0, 0, z, ox, oy);
     const vx0 = -ox / z, vy0 = -oy / z, vx1 = vx0 + W / z, vy1 = vy0 + H / z;
     // 1) 지면 청크
-    const corners = [fromIso(vx0, vy0), fromIso(vx1, vy0), fromIso(vx0, vy1 + 60), fromIso(vx1, vy1 + 60)];
-    const wx0 = Math.floor(Math.min(...corners.map(c => c.x))) - 1, wx1 = Math.ceil(Math.max(...corners.map(c => c.x))) + 1;
-    const wy0 = Math.floor(Math.min(...corners.map(c => c.y))) - 1, wy1 = Math.ceil(Math.max(...corners.map(c => c.y))) + 1;
+    const c0 = fromIso(vx0, vy0), c1 = fromIso(vx1, vy0), c2 = fromIso(vx0, vy1 + 60), c3 = fromIso(vx1, vy1 + 60);
+    const wx0 = Math.floor(Math.min(c0.x, c1.x, c2.x, c3.x)) - 1, wx1 = Math.ceil(Math.max(c0.x, c1.x, c2.x, c3.x)) + 1;
+    const wy0 = Math.floor(Math.min(c0.y, c1.y, c2.y, c3.y)) - 1, wy1 = Math.ceil(Math.max(c0.y, c1.y, c2.y, c3.y)) + 1;
     const cx0 = Math.max(0, wx0 >> 5), cx1 = Math.min(CHUNKS_X - 1, wx1 >> 5), cy0 = Math.max(0, wy0 >> 5), cy1 = Math.min(CHUNKS_Y - 1, wy1 >> 5);
-    let built = 0;
+    // 지면 프리렌더는 프레임당 시간 예산(4ms) 안에서만 만든다 — 한 프레임에 몰려 끊기는 것(1% low 저하) 방지
+    const buildUntil = performance.now() + 4;
     for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
       const key = cx + cy * CHUNKS_X;
       const o = toIso(cx * CHUNK, cy * CHUNK);
       const dx = o.sx - Engine.CH_OX, dy = o.sy;
       if (dx > vx1 || dx + CHUNK * TW < vx0 || dy > vy1 || dy + CHUNK * TH < vy0) continue;
       let cc = this.chunkCanvas.get(key);
-      if (!cc && built < 3 && this.chunks.has(key)) { cc = this.buildChunkCanvas(key) || undefined; if (cc) { this.chunkCanvas.set(key, cc); built++; } }
+      if (!cc && this.chunks.has(key) && performance.now() < buildUntil) { cc = this.buildChunkCanvas(key) || undefined; if (cc) { this.chunkCanvas.set(key, cc); this.chunkBuilds++; } }
       if (cc) { this.chunkCanvas.delete(key); this.chunkCanvas.set(key, cc); ctx.drawImage(cc, dx, dy); }
     }
-    while (this.chunkCanvas.size > 48) this.chunkCanvas.delete(this.chunkCanvas.keys().next().value!);
+    while (this.chunkCanvas.size > Engine.CHUNK_CANVAS_MAX) this.chunkCanvas.delete(this.chunkCanvas.keys().next().value!);
 
     // 상호작용 대상 바닥 강조
     if (this.target && this.target.kind !== 'v') {
@@ -617,170 +799,181 @@ export class Engine {
     const wp = getState().waypoint;
     if (wp) { const s = toIso(wp.x, wp.y); ctx.strokeStyle = 'rgba(80,200,255,.8)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(s.sx, s.sy, 8 + Math.sin(t * 3) * 2, 4 + Math.sin(t * 3), 0, 0, Math.PI * 2); ctx.stroke(); }
 
-    // 2) 높이 오브젝트 + 캐릭터 깊이 정렬
-    const me = this.renderPos();
+    // 2) 높이 오브젝트 + 캐릭터 깊이 정렬 (청크 정적 캐시 + 재사용 레코드)
+    const me = this.viewPos();
     const meKey = me.x + me.y;
     const meTX = Math.floor(me.x), meTY = Math.floor(me.y);
     const myTile = this.tileAt(meTX, meTY);
     const inside = myTile === T.FLOOR || myTile === T.DOOR || myTile === T.CONTROL;
     const myBuilding = inside ? this.buildingAt(meTX, meTY) : -1;
-    const items: { k: number; f: () => void }[] = [];
     const meSA = me.x - me.y;
     const night = this.nightAmount();
+    this.recN = 0;
     const containerAt = new Map<number, WorldObj>();
     for (const o of this.objs.values()) if (o.k === 'c') containerAt.set(Math.floor(o.y) * WORLD_W + Math.floor(o.x), o);
-    for (let y = wy0; y <= wy1; y++) for (let x = wx0; x <= wx1; x++) {
-      const tile = this.tileAt(x, y);
-      if (tile < 0) continue;
-      const sx = (x - y) * HW, sy = (x + y) * HH;
-      if (sx < vx0 - 40 || sx > vx1 + 40 || sy < vy0 - 10 || sy > vy1 + 70) continue;
-      const h = hash2(x, y);
-      if ((tile === T.WATER || tile === T.DEEP || tile === T.FLOOD) && (h % 9) === 0) {
-        const ph = (t * 0.8 + (h % 100) / 100) % 1;
-        ctx.fillStyle = `rgba(170,205,220,${0.25 * Math.sin(ph * Math.PI)})`;
-        ctx.fillRect(sx - 6 + ph * 8, sy + 7, 6, 1);
-        continue;
+    const X0 = vx0 - 40, X1 = vx1 + 40, Y0 = vy0 - 10, Y1 = vy1 + 70;
+    let staticBuilt = 0;
+    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+      const key = cx + cy * CHUNKS_X;
+      let list = this.staticByChunk.get(key);
+      if (!list && this.chunks.has(key) && (staticBuilt < 2 || Math.abs(cx - (meTX >> 5)) + Math.abs(cy - (meTY >> 5)) <= 1)) {
+        const l = this.buildStatic(key); if (l) { this.staticByChunk.set(key, l); list = l; staticBuilt++; }
       }
-      const key = x + y + 1;
-      const front = key > meKey + 0.5 && Math.abs((x - y) - meSA) < 7 && key - meKey < 10;
-      if (tile === T.WALL) {
-        const bi = this.buildingAt(x, y);
-        const b = bi >= 0 ? this.buildings[bi] : null;
-        const cut = (bi >= 0 && bi === myBuilding && key > meKey) || front;
-        const winL = this.tileAt(x, y + 1) !== T.WALL && (h & 1) === 0, winR = this.tileAt(x + 1, y) !== T.WALL && (h & 2) === 0;
-        const spr = wallSprite(b?.type || '_default', cut ? WALL_LOW : WALL_H, h % 27, winL && !cut, winR && !cut);
-        items.push({ k: key, f: () => { ctx.drawImage(spr, sx - HW, sy - (spr.height - TH)); } });
-      } else if (isFurniture(tile)) {
-        const spr = furnitureSprite(tile, h);
-        const c = containerAt.get(y * WORLD_W + x);
-        const isT = !!(this.target && c && this.target.kind === 'c' && this.target.id === c.id);
-        const empty = c ? (c.f & 2) !== 0 : false;
-        const cut = front || (myBuilding >= 0 && key > meKey && this.buildingAt(x, y) === myBuilding && key - meKey < 4);
-        items.push({ k: key - 0.2, f: () => {
-          if (cut) ctx.globalAlpha = 0.45;
-          ctx.drawImage(spr, sx - HW, sy - FURN_H);
-          ctx.globalAlpha = 1;
-          if (c) {
-            // 조사 가능한 컨테이너 표시: 노란 점(미조사) / 회색 점(비었음), 대상이면 외곽 강조
-            if (isT) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.25 + 0.15 * Math.sin(t * 6); ctx.drawImage(spr, sx - HW, sy - FURN_H); ctx.restore(); }
-            ctx.fillStyle = empty ? 'rgba(120,120,120,.8)' : (c.f & 1) ? 'rgba(200,180,110,.9)' : 'rgba(255,220,90,.95)';
-            ctx.fillRect(sx - 1.5, sy - 20 - (isT ? Math.abs(Math.sin(t * 5)) * 2 : 0), 3, 3);
+      if (list) for (const it of list) {
+        if (it.sx < X0 || it.sx > X1 || it.sy < Y0 || it.sy > Y1) continue;
+        const k = it.key;
+        const front = k > meKey + 0.5 && Math.abs((it.x - it.y) - meSA) < 7 && k - meKey < 10;
+        switch (it.kind) {
+          case SK.WATER:
+            if (low || (med && (it.h & 1))) break;
+            this.rec(k, DK.SPR, it, null, -1, 0, 0, null); break;
+          case SK.WALL: {
+            const cut = (it.bi >= 0 && it.bi === myBuilding && k > meKey) || front;
+            // 벽 스프라이트(보통/낮춤)는 항목에 한 번만 받아 둔다 (매 프레임 캐시 키 문자열 생성 방지)
+            let spr = cut ? it.spr2 : it.spr;
+            if (!spr) {
+              spr = wallSprite(it.bi >= 0 ? this.buildings[it.bi].type : '_default', cut ? WALL_LOW : WALL_H, it.h % 27, it.wl && !cut, it.wr && !cut);
+              if (cut) it.spr2 = spr; else it.spr = spr;
+            }
+            this.rec(k, DK.SPR, it, null, 1, it.sx - HW, it.sy - (spr.height - TH), spr); break;
           }
-        } });
-      } else if (tile === T.WRECK) {
-        const spr = wreckSprite(h);
-        items.push({ k: key, f: () => { if (front) ctx.globalAlpha = 0.5; ctx.drawImage(spr, sx - spr.width / 2, sy - (spr.height - TH)); ctx.globalAlpha = 1; } });
-      } else if (tile === T.ROCK) {
-        const spr = cliffSprite(h % 6);
-        items.push({ k: key, f: () => { if (front) ctx.globalAlpha = 0.35; ctx.drawImage(spr, sx - HW, sy - (spr.height - TH)); ctx.globalAlpha = 1; } });
-      } else if (tile === T.FENCE) {
-        const spr = fenceSprite();
-        items.push({ k: key, f: () => ctx.drawImage(spr, sx - HW, sy - (spr.height - TH)) });
-      } else if (tile === T.BARRICADE) {
-        const spr = barricadeSprite();
-        items.push({ k: key, f: () => { if (front) ctx.globalAlpha = 0.5; ctx.drawImage(spr, sx - HW, sy - (spr.height - TH)); ctx.globalAlpha = 1; } });
-      } else if (tile === T.FOREST && (h % 3) === 0) {
-        const spr = treeSprite(h % 8);
-        items.push({ k: key, f: () => { if (front) ctx.globalAlpha = 0.3; ctx.drawImage(spr, sx - HW, sy + HH - 48); ctx.globalAlpha = 1; } });
-      } else if (tile === T.MOUNTAIN && (h % 5) === 0) {
-        const isTree = (h % 10) === 0;
-        const spr = isTree ? treeSprite(3 + 4 * (h % 2)) : rockSprite(h % 4);
-        items.push({ k: key, f: () => { if (front) ctx.globalAlpha = 0.35; ctx.drawImage(spr, sx - HW, sy + HH - (isTree ? 48 : 22)); ctx.globalAlpha = 1; } });
-      } else if (tile === T.GRASS && (h % 37) === 0) {
-        const isTree = (h % 74) === 0;
-        const spr = isTree ? treeSprite(h % 3) : bushSprite(h % 2);
-        items.push({ k: key, f: () => { if (front && isTree) ctx.globalAlpha = 0.3; ctx.drawImage(spr, sx - HW, sy + HH - (isTree ? 48 : 18)); ctx.globalAlpha = 1; } });
-      } else if (tile === T.DOOR) {
-        const bi = this.buildingAt(x, y);
-        if (bi >= 0 && z >= 1.4) {
-          const b = this.buildings[bi];
-          const lab = b.type === 'apartment' ? [`${101 + (b.idx % 12)}동`, '#4a4a46'] as [string, string] : b.type === 'house' ? null : SIGN_LABEL[b.type];
-          if (lab) {
-            const spr = signSprite(lab[0], lab[1]);
-            const cut = (bi === myBuilding) || front;
-            items.push({ k: key + 0.01, f: () => { if (cut) ctx.globalAlpha = 0.35; ctx.drawImage(spr, sx - spr.width / 6, sy - WALL_H + 2, spr.width / 3, spr.height / 3); ctx.globalAlpha = 1; } });
+          case SK.FURN: {
+            const c = containerAt.get(it.y * WORLD_W + it.x) || null;
+            const cut = front || (myBuilding >= 0 && k > meKey && this.buildingAt(it.x, it.y) === myBuilding && k - meKey < 4);
+            this.rec(k - 0.2, DK.FURN, it, c, cut ? 0.45 : 1, it.sx + it.dx, it.sy + it.dy, it.spr); break;
           }
+          case SK.SIGN:
+            if (z < 1.4) break;
+            this.rec(k, DK.SIGN, it, null, (it.bi === myBuilding || front) ? 0.35 : 1, it.sx + it.dx, it.sy + it.dy, it.spr); break;
+          case SK.DECOR_SMALL:
+            if (low) break;
+            this.rec(k, DK.SPR, it, null, front ? it.fade : 1, it.sx + it.dx, it.sy + it.dy, it.spr); break;
+          case SK.DECOR_TREE:
+            if (low && (it.h % 2)) break;
+            this.rec(k, DK.SPR, it, null, front ? it.fade : 1, it.sx + it.dx, it.sy + it.dy, it.spr); break;
+          default:
+            this.rec(k, DK.SPR, it, null, front ? it.fade : 1, it.sx + it.dx, it.sy + it.dy, it.spr);
         }
+      }
+      // 잔해 오브젝트 (중심 칸 기준으로 이 청크에 속한 것)
+      const wl = this.wrecksByChunk.get(key);
+      if (wl) for (const wr of wl) {
+        const ws = toIso(wr.cx, wr.cy);
+        if (ws.sx < X0 - 40 || ws.sx > X1 + 40 || ws.sy < Y0 || ws.sy > Y1) continue;
+        const spr = wreckCarSprite(wr.dir, wr.v);
+        // 깊이: 잔해가 차지하는 칸 중 가장 앞(아래)쪽 칸 기준 — 길쭉한 물체가 캐릭터를 잘못 가리는 것 방지
+        const k = wr.x + wr.y + wr.w + wr.h - 1;
+        const front = k > meKey + 0.5 && Math.abs((wr.cx - wr.cy) - meSA) < 7 && k - meKey < 10;
+        this.rec(k, DK.WRECK, null, wr, front ? 0.5 : 1, ws.sx - spr.ax, ws.sy - spr.ay, spr.c);
       }
     }
     // 드롭·표적
     for (const o of this.objs.values()) {
       if (o.k === 'c') continue;
       const s = toIso(o.x, o.y);
-      if (o.k === 'd') {
-        const spr = dropSprite();
-        const isT = !!(this.target && this.target.kind === 'd' && this.target.id === o.id);
-        items.push({ k: o.x + o.y, f: () => { ctx.globalAlpha = (o.f & 2) ? 0.5 : 1; ctx.drawImage(spr, s.sx - HW, s.sy - 19); ctx.globalAlpha = 1; if (isT) { ctx.strokeStyle = 'rgba(255,220,120,.9)'; ctx.strokeRect(s.sx - 7, s.sy - 11, 14, 11); } } });
-      } else {
-        const spr = targetSprite();
-        const hit = t - o.hitT < 0.25;
-        items.push({ k: o.x + o.y, f: () => {
-          ctx.save(); if (hit) { ctx.translate(s.sx, s.sy); ctx.rotate(Math.sin(t * 40) * 0.08); ctx.translate(-s.sx, -s.sy); }
-          ctx.drawImage(spr, s.sx - HW, s.sy - 40); ctx.restore();
-          ctx.fillStyle = '#300'; ctx.fillRect(s.sx - 8, s.sy - 44, 16, 2); ctx.fillStyle = '#e04a3a'; ctx.fillRect(s.sx - 8, s.sy - 44, 16 * Math.max(0, o.h) / 100, 2);
-        } });
-      }
+      this.rec(o.x + o.y, o.k === 'd' ? DK.DROP : DK.TARGET, null, o, 1, s.sx, s.sy, null);
     }
     // 차량
     for (const v of this.vehicles.values()) {
       const s = toIso(v.x, v.y);
       if (s.sx < vx0 - 60 || s.sx > vx1 + 60 || s.sy < vy0 - 40 || s.sy > vy1 + 40) continue;
       const frontV = v.x + v.y > meKey + 1 && Math.abs((v.x - v.y) - meSA) < 5 && v.x + v.y - meKey < 6 && v.id !== this.myVeh;
-      items.push({ k: v.x + v.y + 0.3, f: () => {
-        drawVehicle(ctx, v.s, v.x, v.y, v.a, v.f, t, frontV ? 0.55 : 1, night);
-        // 오토바이·탑승자 표시: 운전자 머리
-        if (v.s === 'motorbike' && v.dr != null) {
-          const o = v.dr === this.meId ? null : this.others.get(v.dr);
-          const pal = paletteFor(v.dr, v.dr === this.meId ? getState().self?.prof || undefined : o?.pr, v.dr === this.meId ? myEq() : o?.eq, v.dr === this.meId);
-          const atlas = charAtlas(pal); const dir = worldAngleToDir8(v.a);
-          ctx.drawImage(atlas, 0, dir * CHAR_H, CHAR_W, CHAR_H - 10, Math.round(s.sx - CHAR_W / 2), Math.round(s.sy - CHAR_H - 2), CHAR_W, CHAR_H - 10);
-        }
-        if (this.target && this.target.kind === 'v' && this.target.id === v.id) {
-          ctx.fillStyle = `rgba(255,220,120,${0.6 + 0.3 * Math.sin(t * 6)})`; ctx.font = 'bold 7px "Noto Sans KR",sans-serif'; ctx.textAlign = 'center';
-          ctx.fillText('▼', s.sx, s.sy - 22);
-        }
-      } });
+      this.rec(v.x + v.y + 0.3, DK.VEH, null, v, frontV ? 0.55 : 1, s.sx, s.sy, null);
     }
-    // 캐릭터
-    const drawChar = (x: number, y: number, ang: number, move: number, animT: number, pal: any, eq: string | undefined, swingT: number, dead: boolean) => {
-      const s = toIso(x, y);
-      const dir = worldAngleToDir8(ang);
-      if (dead) {
-        ctx.save(); ctx.globalAlpha = 0.85; ctx.translate(s.sx, s.sy - 4); ctx.rotate(Math.PI / 2);
-        ctx.drawImage(charAtlas(pal), 0, 2 * CHAR_H, CHAR_W, CHAR_H, -CHAR_H / 2, -CHAR_W / 2, CHAR_W, CHAR_H);
-        ctx.restore();
-        ctx.fillStyle = 'rgba(120,20,20,.45)'; ctx.beginPath(); ctx.ellipse(s.sx + 2, s.sy, 9, 4, 0, 0, Math.PI * 2); ctx.fill();
-        return;
-      }
-      const fr = move === 0 ? 0 : (move === 2 ? 5 : 1) + (Math.floor(animT) % 4);
-      ctx.fillStyle = 'rgba(0,0,0,.35)';
-      ctx.beginPath(); ctx.ellipse(s.sx, s.sy, 6, 3, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.drawImage(charAtlas(pal), fr * CHAR_W, dir * CHAR_H, CHAR_W, CHAR_H, Math.round(s.sx - CHAR_W / 2), Math.round(s.sy - CHAR_H + 1), CHAR_W, CHAR_H);
-      // 손에 든 무기 + 휘두르기 모션
-      const weapon = (eq || '').split('|')[0];
-      const sw = t - swingT;
-      if (weapon || sw < 0.25) {
-        const facing = Math.atan2((Math.sin(ang) + Math.cos(ang)) * HH, (Math.cos(ang) - Math.sin(ang)) * HW); // 화면상 방향
-        const arc = sw < 0.25 ? (-1 + sw / 0.125) * 1.1 : 0.5;
-        const a2 = facing + arc;
-        const len = weapon === 'rifle' || weapon === 'shotgun' ? 13 : weapon === 'pistol' ? 7 : weapon === 'knife' ? 7 : weapon ? 11 : 5;
-        const hx = s.sx + Math.cos(facing + 1.2) * 4, hy = s.sy - 15 + Math.sin(facing + 1.2) * 2;
-        ctx.strokeStyle = WEAPON_COLOR[weapon] || '#c8b8a0'; ctx.lineWidth = weapon === 'bat' || weapon === 'nailbat' ? 2.5 : 1.6;
-        ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.cos(a2) * len, hy + Math.sin(a2) * len * 0.8); ctx.stroke();
-        if (sw < 0.18) { ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(hx, hy, len, facing - 1.1, a2); ctx.stroke(); }
-      }
-    };
     for (const o of this.others.values()) {
       if (o.v != null && o.st !== 1) continue; // 차량 탑승 중이면 차량이 대신 그려진다
-      const pal = paletteFor(o.id, o.pr, o.eq, false);
-      items.push({ k: o.x + o.y + 0.001, f: () => drawChar(o.x, o.y, o.a, o.m, o.animT, pal, o.eq, o.swingT, o.st === 1) });
+      this.rec(o.x + o.y + 0.001, DK.CHAR, null, o, 1, 0, 0, null);
     }
-    if (this.spawned && this.myVeh == null) {
-      const pal = paletteFor(this.meId, getState().self?.prof || undefined, myEq(), true);
-      items.push({ k: meKey + 0.002, f: () => drawChar(me.x, me.y, this.myAngle, this.alive ? this.myMove : 0, this.myAnimT, pal, myEq(), this.swingT, !this.alive) });
+    if (this.spawned && this.myVeh == null) this.rec(meKey + 0.002, DK.ME, null, null, 1, 0, 0, null);
+    const n = this.recN;
+    // 재사용 배열: 이번 프레임에 안 쓴 뒤쪽 항목은 맨 뒤로 정렬되게 하고, 너무 크면 줄인다
+    if (this.recs.length > n * 2 + 256) this.recs.length = n;
+    for (let i = n; i < this.recs.length; i++) this.recs[i].k = Infinity;
+    const view = this.recs;
+    view.sort(byK);
+    this.renderObjs = n;
+    const myPal = this.spawned ? paletteFor(this.meId, getState().self?.prof || undefined, myEq(), true) : null;
+    for (let i = 0; i < n; i++) {
+      const r = view[i];
+      switch (r.kind) {
+        case DK.SPR:
+          if (r.alpha < 0) { // 물결
+            const it = r.it!; const ph = (t * 0.8 + (it.h % 100) / 100) % 1;
+            ctx.fillStyle = `rgba(170,205,220,${0.25 * Math.sin(ph * Math.PI)})`; ctx.fillRect(it.sx - 6 + ph * 8, it.sy + 7, 6, 1);
+            break;
+          }
+          if (r.alpha !== 1) ctx.globalAlpha = r.alpha;
+          ctx.drawImage(r.spr!, r.sx, r.sy);
+          if (r.alpha !== 1) ctx.globalAlpha = 1;
+          break;
+        case DK.WRECK:
+          if (r.alpha !== 1) ctx.globalAlpha = r.alpha;
+          ctx.drawImage(r.spr!, r.sx, r.sy);
+          if (r.alpha !== 1) ctx.globalAlpha = 1;
+          break;
+        case DK.SIGN: {
+          const spr = r.spr as HTMLCanvasElement;
+          if (r.alpha !== 1) ctx.globalAlpha = r.alpha;
+          ctx.drawImage(spr, r.sx, r.sy, spr.width / 3, spr.height / 3);
+          ctx.globalAlpha = 1;
+          break;
+        }
+        case DK.FURN: {
+          const it = r.it!, c = r.ref as WorldObj | null, spr = r.spr as HTMLCanvasElement;
+          if (r.alpha !== 1) ctx.globalAlpha = r.alpha;
+          ctx.drawImage(spr, r.sx, r.sy);
+          ctx.globalAlpha = 1;
+          if (c) {
+            // 조사 가능한 컨테이너 표시: 노란 점(미조사) / 연한 점(조사함) / 회색 점(비었음), 대상이면 외곽 강조
+            const isT = !!(this.target && this.target.kind === 'c' && this.target.id === c.id);
+            const empty = (c.f & 2) !== 0;
+            if (isT) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.25 + 0.15 * Math.sin(t * 6); ctx.drawImage(spr, r.sx, r.sy); ctx.restore(); }
+            ctx.fillStyle = empty ? 'rgba(120,120,120,.8)' : (c.f & 1) ? 'rgba(200,180,110,.9)' : 'rgba(255,220,90,.95)';
+            ctx.fillRect(it.sx - 1.5, it.sy - 20 - (isT ? Math.abs(Math.sin(t * 5)) * 2 : 0), 3, 3);
+          }
+          break;
+        }
+        case DK.DROP: {
+          const o = r.ref as WorldObj, spr = dropSprite();
+          const isT = !!(this.target && this.target.kind === 'd' && this.target.id === o.id);
+          ctx.globalAlpha = (o.f & 2) ? 0.5 : 1; ctx.drawImage(spr, r.sx - HW, r.sy - 19); ctx.globalAlpha = 1;
+          if (isT) { ctx.strokeStyle = 'rgba(255,220,120,.9)'; ctx.strokeRect(r.sx - 7, r.sy - 11, 14, 11); }
+          break;
+        }
+        case DK.TARGET: {
+          const o = r.ref as WorldObj, spr = targetSprite();
+          const hit = t - o.hitT < 0.25;
+          ctx.save(); if (hit) { ctx.translate(r.sx, r.sy); ctx.rotate(Math.sin(t * 40) * 0.08); ctx.translate(-r.sx, -r.sy); }
+          ctx.drawImage(spr, r.sx - HW, r.sy - 40); ctx.restore();
+          ctx.fillStyle = '#300'; ctx.fillRect(r.sx - 8, r.sy - 44, 16, 2); ctx.fillStyle = '#e04a3a'; ctx.fillRect(r.sx - 8, r.sy - 44, 16 * Math.max(0, o.h) / 100, 2);
+          break;
+        }
+        case DK.VEH: {
+          const v = r.ref as Veh;
+          drawVehicle(ctx, v.s, v.x, v.y, v.a, v.f, t, r.alpha, night);
+          // 오토바이·탑승자 표시: 운전자 머리
+          if (v.s === 'motorbike' && v.dr != null) {
+            const o = v.dr === this.meId ? null : this.others.get(v.dr);
+            const pal = paletteFor(v.dr, v.dr === this.meId ? getState().self?.prof || undefined : o?.pr, v.dr === this.meId ? myEq() : o?.eq, v.dr === this.meId);
+            const atlas = charAtlas(pal); const dir = worldAngleToDir8(v.a);
+            ctx.drawImage(atlas, 0, dir * CHAR_H, CHAR_W, CHAR_H - 10, Math.round(r.sx - CHAR_W / 2), Math.round(r.sy - CHAR_H - 2), CHAR_W, CHAR_H - 10);
+          }
+          if (this.target && this.target.kind === 'v' && this.target.id === v.id) {
+            ctx.fillStyle = `rgba(255,220,120,${0.6 + 0.3 * Math.sin(t * 6)})`; ctx.font = 'bold 7px "Noto Sans KR",sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText('▼', r.sx, r.sy - 22);
+          }
+          break;
+        }
+        case DK.CHAR: {
+          const o = r.ref as Other;
+          this.drawChar(ctx, t, o.x, o.y, o.a, o.m, o.animT, paletteFor(o.id, o.pr, o.eq, false), o.eq, o.swingT, o.st === 1, set.shadows);
+          break;
+        }
+        case DK.ME:
+          this.drawChar(ctx, t, me.x, me.y, this.myAngle, this.alive ? this.myMove : 0, this.myAnimT, myPal, myEq(), this.swingT, !this.alive, set.shadows);
+          break;
+      }
     }
-    items.sort((a, b) => a.k - b.k);
-    for (const it of items) it.f();
 
     // 떠오르는 효과 문구
     ctx.textAlign = 'center';
@@ -806,16 +999,16 @@ export class Engine {
 
     // 3) 화면 공간: 밤 + 시야, 이름표, 웨이포인트 화살표
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.drawNight(me, night);
-    const showNames = loadSettingsCached().showNames;
-    if (showNames) {
-      ctx.font = `bold 12px "Noto Sans KR","Noto Sans CJK KR","Malgun Gothic",sans-serif`;
+    this.drawNight(me, night, set.lighting);
+    if (set.showNames) {
+      const fs = Math.round(12 * this.rs);
+      ctx.font = `bold ${fs}px "Noto Sans KR","Noto Sans CJK KR","Malgun Gothic",sans-serif`;
       ctx.textAlign = 'center';
       const label = (x: number, y: number, name: string, color: string, lift = 0) => {
         const s = this.worldToScreen(x, y);
         const ty = s.y - (CHAR_H + 6 + lift) * z;
-        const w = ctx.measureText(name).width + 8;
-        ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(s.x - w / 2, ty - 11, w, 15);
+        const w = ctx.measureText(name).width + 8 * this.rs;
+        ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(s.x - w / 2, ty - fs + 1, w, fs + 3);
         ctx.fillStyle = color; ctx.fillText(name, s.x, ty);
       };
       for (const o of this.others.values()) {
@@ -825,6 +1018,34 @@ export class Engine {
       if (this.spawned) label(me.x, me.y, getState().profile?.name || '나', '#9cc8ff', this.myVeh != null ? 4 : 0);
     }
     if (wp && this.spawned) this.drawWaypointArrow(wp, me);
+  }
+
+  private drawChar(ctx: CanvasRenderingContext2D, t: number, x: number, y: number, ang: number, move: number, animT: number, pal: any, eq: string | undefined, swingT: number, dead: boolean, shadows: boolean) {
+    const s = toIso(x, y);
+    const dir = worldAngleToDir8(ang);
+    if (dead) {
+      ctx.save(); ctx.globalAlpha = 0.85; ctx.translate(s.sx, s.sy - 4); ctx.rotate(Math.PI / 2);
+      ctx.drawImage(charAtlas(pal), 0, 2 * CHAR_H, CHAR_W, CHAR_H, -CHAR_H / 2, -CHAR_W / 2, CHAR_W, CHAR_H);
+      ctx.restore();
+      ctx.fillStyle = 'rgba(120,20,20,.45)'; ctx.beginPath(); ctx.ellipse(s.sx + 2, s.sy, 9, 4, 0, 0, Math.PI * 2); ctx.fill();
+      return;
+    }
+    const fr = move === 0 ? 0 : (move === 2 ? 5 : 1) + (Math.floor(animT) % 4);
+    if (shadows) { ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.ellipse(s.sx, s.sy, 6, 3, 0, 0, Math.PI * 2); ctx.fill(); }
+    ctx.drawImage(charAtlas(pal), fr * CHAR_W, dir * CHAR_H, CHAR_W, CHAR_H, Math.round(s.sx - CHAR_W / 2), Math.round(s.sy - CHAR_H + 1), CHAR_W, CHAR_H);
+    // 손에 든 무기 + 휘두르기 모션
+    const weapon = (eq || '').split('|')[0];
+    const sw = t - swingT;
+    if (weapon || sw < 0.25) {
+      const facing = Math.atan2((Math.sin(ang) + Math.cos(ang)) * HH, (Math.cos(ang) - Math.sin(ang)) * HW); // 화면상 방향
+      const arc = sw < 0.25 ? (-1 + sw / 0.125) * 1.1 : 0.5;
+      const a2 = facing + arc;
+      const len = weapon === 'rifle' || weapon === 'shotgun' ? 13 : weapon === 'pistol' ? 7 : weapon === 'knife' ? 7 : weapon ? 11 : 5;
+      const hx = s.sx + Math.cos(facing + 1.2) * 4, hy = s.sy - 15 + Math.sin(facing + 1.2) * 2;
+      ctx.strokeStyle = WEAPON_COLOR[weapon] || '#c8b8a0'; ctx.lineWidth = weapon === 'bat' || weapon === 'nailbat' ? 2.5 : 1.6;
+      ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx + Math.cos(a2) * len, hy + Math.sin(a2) * len * 0.8); ctx.stroke();
+      if (sw < 0.18) { ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(hx, hy, len, facing - 1.1, a2); ctx.stroke(); }
+    }
   }
 
   private drawWaypointArrow(wp: { x: number; y: number }, me: { x: number; y: number }) {
@@ -844,24 +1065,37 @@ export class Engine {
   }
 
   nightAmount() { const light = 0.5 - 0.5 * Math.cos(this.day * Math.PI * 2); return Math.max(0, 0.82 - light * 1.4); }
-  private drawNight(me: { x: number; y: number }, darkA: number) {
+  /**
+   * 밤 어둠 + 손전등 시야. 어둠 레이어는 어둠 정도·시야 위치(2px 단위)·반경이 바뀔 때만 다시 그린다.
+   * lighting 'low' 는 그라데이션 대신 단순 원 — 어둠 자체(게임 규칙상의 시야 제한)는 같다.
+   */
+  private drawNight(me: { x: number; y: number }, darkA: number, lighting: 'high' | 'low' = 'high') {
     if (darkA <= 0.02) return;
-    const g = this.dark.getContext('2d')!;
     const W = this.dark.width, H = this.dark.height;
-    g.globalCompositeOperation = 'source-over';
-    g.clearRect(0, 0, W, H);
-    g.fillStyle = `rgba(4,8,20,${darkA})`;
-    g.fillRect(0, 0, W, H);
-    if (this.spawned) {
-      const hasLight = !!getState().self?.inv.some(i => i && i.id === 'flashlight');
-      const s = this.worldToScreen(me.x, me.y);
-      const r = (hasLight ? 220 : 150) * this.zoom;
-      const grad = g.createRadialGradient(s.x, s.y - 10 * this.zoom, r * 0.15, s.x, s.y - 10 * this.zoom, r);
-      grad.addColorStop(0, 'rgba(0,0,0,1)'); grad.addColorStop(1, 'rgba(0,0,0,0)');
-      g.globalCompositeOperation = 'destination-out';
-      g.fillStyle = grad;
-      g.beginPath(); g.arc(s.x, s.y - 10 * this.zoom, r, 0, Math.PI * 2); g.fill();
+    const hasLight = this.spawned && !!getState().self?.inv.some(i => i && i.id === 'flashlight');
+    const s = this.spawned ? this.worldToScreen(me.x, me.y) : { x: 0, y: 0 };
+    const r = (hasLight ? 220 : 150) * this.ez;
+    const key = `${Math.round(darkA * 100)}|${this.spawned ? 1 : 0}|${Math.round(s.x / 2)}|${Math.round(s.y / 2)}|${Math.round(r)}|${lighting}|${W}x${H}`;
+    if (key !== this.nightKey) {
+      this.nightKey = key;
+      const g = this.dark.getContext('2d')!;
       g.globalCompositeOperation = 'source-over';
+      g.clearRect(0, 0, W, H);
+      g.fillStyle = `rgba(4,8,20,${darkA})`;
+      g.fillRect(0, 0, W, H);
+      if (this.spawned) {
+        g.globalCompositeOperation = 'destination-out';
+        if (lighting === 'high') {
+          const grad = g.createRadialGradient(s.x, s.y - 10 * this.ez, r * 0.15, s.x, s.y - 10 * this.ez, r);
+          grad.addColorStop(0, 'rgba(0,0,0,1)'); grad.addColorStop(1, 'rgba(0,0,0,0)');
+          g.fillStyle = grad;
+          g.beginPath(); g.arc(s.x, s.y - 10 * this.ez, r, 0, Math.PI * 2); g.fill();
+        } else {
+          g.fillStyle = 'rgba(0,0,0,.6)'; g.beginPath(); g.arc(s.x, s.y - 10 * this.ez, r * 0.75, 0, Math.PI * 2); g.fill();
+          g.fillStyle = 'rgba(0,0,0,1)'; g.beginPath(); g.arc(s.x, s.y - 10 * this.ez, r * 0.45, 0, Math.PI * 2); g.fill();
+        }
+        g.globalCompositeOperation = 'source-over';
+      }
     }
     this.ctx.drawImage(this.dark, 0, 0);
   }
@@ -894,12 +1128,30 @@ export class Engine {
     return out;
   }
 
+  /** F3 모니터용 실제 측정값 (추정값 없음) */
   debugInfo() {
-    return { fps: this.fps, chunks: this.chunks.size, canvases: this.chunkCanvas.size, pending: this.pendingInputs.length, err: this.predErr, others: this.others.size, zoom: this.zoom, vehicles: this.vehicles.size, objs: this.objs.size, sm: this.sm, cr: this.cr };
+    const pct = (arr: Float32Array, n: number) => {
+      if (!n) return { avg: 0, p95: 0, p99: 0, max: 0, low1: 0 };
+      const a = Array.from(arr.subarray(0, n)).sort((x, y) => x - y);
+      const avg = a.reduce((s, v) => s + v, 0) / n;
+      const worst = a.slice(Math.floor(n * 0.99)); const wAvg = worst.reduce((s, v) => s + v, 0) / Math.max(1, worst.length);
+      return { avg, p95: a[Math.min(n - 1, Math.floor(n * 0.95))], p99: a[Math.min(n - 1, Math.floor(n * 0.99))], max: a[n - 1], low1: wAvg > 0 ? 1000 / wAvg : 0 };
+    };
+    const f = pct(this.ft, this.ftN), d = pct(this.dt, this.dtN), sg = pct(this.snapGaps, this.snapN);
+    let staticItems = 0; for (const l of this.staticByChunk.values()) staticItems += l.length;
+    return {
+      fps: this.fps, fpsAvg: f.avg > 0 ? 1000 / f.avg : 0, low1: f.low1, frameAvg: f.avg, frameP95: f.p95, frameP99: f.p99, frameMax: f.max,
+      drawAvg: d.avg, drawP95: d.p95, drawP99: d.p99,
+      snapAvg: sg.avg, snapP95: sg.p95, snapMax: sg.max,
+      chunks: this.chunks.size, canvases: this.chunkCanvas.size, canvasMB: this.chunkCanvas.size * CHUNK * TW * (CHUNK * TH + 2) * 4 / 1048576,
+      staticChunks: this.staticByChunk.size, staticItems, renderObjs: this.renderObjs, wrecks: this.wreckCount, chunkBuilds: this.chunkBuilds, staticBuilds: this.staticBuilds,
+      pending: this.pendingInputs.length, err: this.predErr, others: this.others.size, zoom: this.zoom, rs: this.rs, vehicles: this.vehicles.size, objs: this.objs.size, sm: this.sm, cr: this.cr,
+    };
   }
 }
 
 // ---------------- 유틸 ----------------
+const byK = (a: { k: number }, b: { k: number }) => a.k - b.k;
 const WEAPON_COLOR: Record<string, string> = { pipe: '#9a9a96', bat: '#b08850', nailbat: '#a07848', knife: '#d0d4d8', baton: '#2a2a2a', axe: '#c0302a', pistol: '#333', shotgun: '#5a4a2a', rifle: '#3a4a2a', molotov: '#4a7a3a' };
 function myEq(): string {
   const s = getState().self;

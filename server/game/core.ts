@@ -45,7 +45,9 @@ export interface Character {
   attackReadyAt: number;
 }
 
-export interface ContainerEnt { id: number; idx: number; x: number; y: number; btype: string; region: string | null; furn: number | null; kind: string; name: string; items: ItemStack[] | null; searched: boolean; ver: number }
+export interface ContainerEnt { id: number; idx: number; x: number; y: number; btype: string; region: string | null; furn: number | null; kind: string; name: string; items: ItemStack[] | null; searched: boolean; ver: number;
+  /** Phase 2.5: 지역 특산품 보장 컨테이너(지도 생성 시 지역마다 1개 지정). 첫 조사 때 특산품이 반드시 들어 있다 — 방 안에서 한 번만 생성·공유 */
+  specialty?: boolean }
 export interface DropEnt { id: number; x: number; y: number; name: string; items: ItemStack[]; ver: number; expireAt: number }
 export interface TargetEnt { id: number; x: number; y: number; hp: number; maxHp: number; lastHit: number }
 export interface VehicleEnt {

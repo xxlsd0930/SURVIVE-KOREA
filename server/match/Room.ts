@@ -228,10 +228,12 @@ export class Room {
     const w = this.world!;
     const ov = w.overview();
     const bp = w.buildingsPacked();
+    const br = w.buildingRegionsPacked();
     p.conn?.send({
       t: 'gameStart', seed: this.seed, worldW: WORLD_W, worldH: WORLD_H, chunk: CHUNK,
       overview: ov.data, ow: ov.w, oh: ov.h, overviewScale: OVERVIEW_SCALE,
       buildings: bp.buildings, buildingTypes: bp.types,
+      buildingRegions: br.regions, regionIds: br.ids, wrecks: w.wrecksPacked(),
       sessionSec: SESSION_LEN, elapsed: this.elapsedSec(), spawned: p.hasChar, // 캐릭터 보유(사망 대기 포함) 여부 — 사망 상태는 self/death 로 복원
       mapSource: w.gen.source === 'real' ? 'real' : 'procedural',
       attribution: w.gen.source === 'real'
