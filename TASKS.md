@@ -1,6 +1,6 @@
 # TASKS — 진행 현황과 다음 작업
 
-최종 갱신: 2026-12-04 (Phase 3.5 안정화 완료 — Phase 4는 승인 대기, 브랜치 `phase3.5`)
+최종 갱신: 2026-12-04 (Phase 3.5 안정화 완료·push — Phase 4는 승인 대기, 브랜치 `phase3.5`)
 상세 근거: `docs/PHASE3_5_REPORT.md`, `docs/PHASE3_REPORT.md`, `docs/PHASE2_5_REPORT.md`, `docs/DEVLOG.md`, `docs/TEST_REPORT.md`, `docs/PERFORMANCE.md`
 
 ---
@@ -166,7 +166,21 @@ Phase 4(플레이어 간 전투·악명·범죄 기록·현상금·파티) 착�
 - 우호 NPC 차량 충돌·공격 → 범죄 기록 (지금은 무적·밀려남)
 - 통신망 마비 중 지도 위치 공개 규칙 (지금은 숨김)
 
-그 전에 할 수 있는 것: 2-1·2-4 의 남은 작업 (특히 `e2e_p2` 안정화, 사람 플레이 밸런스 확인).
+그 전에 할 수 있는 것 (우선순위 순):
+1. 사람 2~4인 30분 플레이로 재난·NPC 밸런스 확인 (2-4) + 2인 부산 → 대전 → 서울 합류 주행 (2-1)
+2. Phase 3.5 미확인 원인: 4인 부하 44ms 틱 1회, 서울 잔해 렌더 127ms 프레임 1회 (2-5)
+3. `e2e_p2` 남은 순간이동(tp) 제거, 재난·NPC 끔 조건 반복·다른 시드 실행 (2-1·2-5)
+4. 우호 NPC 이름표 겹침, `tools/travelTime` 확장 (2-4·2-1)
+
+### 2026-12-04 작업 요약
+- Phase 3.5 안정화 완료 (커밋 `ec1b00c`, 브랜치 `phase3.5`, 기준 태그 `phase3-final` = `23d7baf`)
+  - `e2e_p2` 특산품 도보 획득·30초 동승 해결 → 44/44 × 3 연속 (+ 재난·NPC 끔 44/44)
+  - QA 훅 `qaSpecialty`·`qaPath`(SK_TEST_HOOKS 전용), `followPath` cross-track 조향
+  - 아이템·사망 동시성 단위 12개(`tests/phase35.test.ts`), 끊긴 캐릭터 행동 거부
+  - 복합 재난 경로 회귀 도구 `tools/routeRegression.ts` 24/24, 2·4인 부하 4/4
+  - E2E 출력 UTF-8(Windows cp949 예외) 수정
+- 결과: `npm test` 248/248, `e2e2` 17/17, `e2e_p3` 17/17 × 3
+- TASKS.md 정리(남은 작업 우선순위), `phase3.5` 브랜치·`phase3-final` 태그 원격 push. master 병합·PR 은 하지 않음
 
 ### 작업 원칙 (사용자 지침)
 - 소규모(2~4명) 기준으로 개발한다. 대규모·장시간 테스트는 배포 전 단계에서.
