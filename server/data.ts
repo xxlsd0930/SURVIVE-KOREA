@@ -67,12 +67,12 @@ export interface WorldGenConfig {
   seoulWrecks: {
     target: number; maxAttempts: number; radiusMul: number; coreRadius: number; coreProb: number; midProb: number; outerProb: number;
     accidentChance: number; accidentCoreChance: number; carsPerGroup: [number, number]; accidentCars: [number, number]; laneMin: number; neighborCityMul: number;
-    checkpoints: { enabled: boolean; radiusMul: number; carsPerSide: number };
+    ring: { enabled: boolean; radius: number; neighborKeep: number; openingsDeg: number[]; openingHalf: number; checkpointCars: number };
   };
 }
 export const WORLDGEN: WorldGenConfig = (() => {
-  const dflt: WorldGenConfig = { seoulWrecks: { target: 500, maxAttempts: 120000, radiusMul: 1.35, coreRadius: 0.55, coreProb: 0.9, midProb: 0.45, outerProb: 0.12, accidentChance: 0.3, accidentCoreChance: 0.55, carsPerGroup: [1, 2], accidentCars: [2, 4], laneMin: 3, neighborCityMul: 1, checkpoints: { enabled: true, radiusMul: 0.72, carsPerSide: 2 } } };
-  try { const j = load('worldgen.json'); return { seoulWrecks: { ...dflt.seoulWrecks, ...(j.seoulWrecks || {}) } }; } catch { return dflt; }
+  const dflt: WorldGenConfig = { seoulWrecks: { target: 500, maxAttempts: 120000, radiusMul: 1.35, coreRadius: 0.55, coreProb: 0.9, midProb: 0.45, outerProb: 0.12, accidentChance: 0.3, accidentCoreChance: 0.55, carsPerGroup: [1, 2], accidentCars: [2, 4], laneMin: 3, neighborCityMul: 1, ring: { enabled: true, radius: 100, neighborKeep: 0.6, openingsDeg: [110, 200, 250], openingHalf: 10, checkpointCars: 4 } } };
+  try { const j = load('worldgen.json'); return { seoulWrecks: { ...dflt.seoulWrecks, ...(j.seoulWrecks || {}), ring: { ...dflt.seoulWrecks.ring, ...(j.seoulWrecks?.ring || {}) } } }; } catch { return dflt; }
 })();
 
 // 데이터 무결성 검사 (잘못된 참조를 조기에 발견)

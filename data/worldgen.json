@@ -1,7 +1,7 @@
 {
   "_note": "Phase 2.5 월드 생성 밸런스 (World). 서울 버려진 차량 잔해 배치 설정. 근거·비교 측정은 docs/PHASE2_BALANCE.md 10절.",
   "seoulWrecks": {
-    "_note": "target=잔해 그룹(배치 지점) 목표 수, 그룹당 차량 carsPerGroup 대. 차량 1대 = 충돌 타일 2x4 + 렌더 오브젝트 1개. laneMin=잔해 옆에 남겨야 하는 연속 도로 폭(타일) — 승용차 차폭 1.9타일.",
+    "_note": "target=버려진 차량(잔해 오브젝트) 총 대수 목표(외곽 차단선 포함, 지시서 400~600). 차량 1대 = 충돌 타일 2x4 + 렌더 오브젝트 1개. carsPerGroup/accidentCars=배치 지점당 대수. laneMin=잔해 옆에 남겨야 하는 연속 도로 폭(타일) — 승용차 차폭 1.9타일.",
     "target": 500,
     "maxAttempts": 120000,
     "radiusMul": 1.35,
@@ -11,10 +11,28 @@
     "outerProb": 0.12,
     "accidentChance": 0.3,
     "accidentCoreChance": 0.55,
-    "carsPerGroup": [1, 2],
-    "accidentCars": [2, 4],
+    "carsPerGroup": [
+      1,
+      2
+    ],
+    "accidentCars": [
+      2,
+      4
+    ],
     "laneMin": 3,
     "neighborCityMul": 1.0,
-    "checkpoints": { "enabled": true, "radiusMul": 0.72, "carsPerSide": 2 }
+    "ring": {
+      "_note": "외곽 차단선: 통제센터 기준 반경 radius 의 고리 위 차량 통행 칸을 버려진 차량 행렬(2칸 두께)로 막고 검문 통로 openingsDeg(통제센터 기준, 0°=동, 90°=남(화면 아래)) 세 곳만 연다(통로 반폭 openingHalf 타일). 인접 도시 중심부(neighborKeep×도시 반경)는 침범하지 않도록 고리가 안쪽으로 휜다. 통로 안 도로는 지그재그 감속 구간. enabled=false 면 고리 없이 지그재그 감속 구간만.",
+      "enabled": true,
+      "openingsDeg": [
+        110,
+        200,
+        250
+      ],
+      "openingHalf": 10,
+      "checkpointCars": 4,
+      "radius": 100,
+      "neighborKeep": 0.6
+    }
   }
 }

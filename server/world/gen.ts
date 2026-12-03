@@ -30,7 +30,7 @@ export interface MapGen {
   source: 'procedural' | 'real';
   /** 생성 통계 (검증·문서용) */
   stats?: {
-    seoulWrecks: { clusters: number; wrecks: number; rejected: number; baseOk: boolean; corridors?: number; ringTiles?: number; ringR?: number; tiles?: number; target?: number; ringCars?: number };
+    seoulWrecks: { clusters: number; wrecks: number; rejected: number; baseOk: boolean; corridors?: number; ringTiles?: number; ringR?: number; tiles?: number; target?: number; ringCars?: number; checkpointCars?: number; undone?: number };
     /** Phase 2.5: 필수 시설 보충·검증 로그 */
     facilities?: string[];
     /** Phase 2.5: 최종 접근성 검사 (출생점 도보 BFS + 조사 거리·벽 판정) */
@@ -755,8 +755,26 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
       if (!inb(x, y)) continue;
       const t = tiles[idx(x, y)];
       if (rg.def.id === 'seoul' && Math.hypot(x - ctlX, y - ctlY) < s(45)) continue;
-      if ((t === T.ROAD || t === T.CONCRETE || t === T.ALLEY || t === T.STEEP) && !reserved[idx(x, y)]) rg.spawnPts.push([x + 0.5, y + 0.5]);
+      if (!((t === T.ROAD || t === T.CONCRETE || t === T.ALLEY || t === T.STEEP) && !reserved[idx(x, y)])) continue;
+      // 고립된 조각(물·암벽에 둘러싸인 해안 바위 등) 금지: 반경 20 안에서 걸어서 닿는 칸이 200 이상이어야 한다
+      if (spawnReach(x, y, 20, 200) < 200) continue;
+      rg.spawnPts.push([x + 0.5, y + 0.5]);
     }
+  }
+  function spawnReach(sx: number, sy: number, R: number, cap: number): number {
+    const seen = new Set<number>([idx(sx, sy)]);
+    const q: number[] = [idx(sx, sy)];
+    while (q.length && seen.size < cap) {
+      const k = q.pop()!, x = k % W, y = (k / W) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy;
+        if (!inb(nx, ny) || Math.abs(nx - sx) > R || Math.abs(ny - sy) > R) continue;
+        const nk = idx(nx, ny);
+        if (seen.has(nk) || !TILES[tiles[nk]].walk) continue;
+        seen.add(nk); q.push(nk);
+      }
+    }
+    return seen.size;
   }
 
 
@@ -859,7 +877,8 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
     };
     const base = gatesReached();
     void isTarget;
-    const stats = { clusters: 0, wrecks: 0, rejected: 0, baseOk: base > 0, corridors: 0, ringTiles: 0, ringR: 0, tiles: 0, target, ringCars: 0 };
+    const stats = { clusters: 0, wrecks: 0, rejected: 0, baseOk: base > 0, corridors: 0, ringTiles: 0, ringR: 0, tiles: 0, target, ringCars: 0, checkpointCars: 0, undone: 0 };
+    const ringPlaced: { cells: number[]; prev: number[]; obj: { x: number; y: number; w: number; h: number; dir: 0 | 1 } }[] = [];
     if (!base) return stats;
     const road = (x: number, y: number) => inb(x, y) && isRoadLike(tiles[idx(x, y)]);
     const SIDE = new Set<number>([T.CONCRETE, T.GRASS, T.SAND, T.FARM, T.BURNT]);
@@ -879,7 +898,17 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
     /** 도로 위 한 점(x,y)에서 진행 방향 along 으로 4칸, 한쪽 가장자리(side -1/+1)에 차 1대 */
     const tryCar = (x: number, y: number, alongX: boolean, side: number): boolean => {
       if (!road(x, y)) return false;
+      // 차 방향과 실제 도로 방향이 같아야 한다
+      if (alongXAt(x, y) !== alongX) return false;
       const [a, b] = span(x, y, alongX);
+      // 교차로·골목 입구 근처 금지: 차 앞뒤 1칸까지 도로 단면 폭이 거의 일정해야 한다(회전 공간 확보)
+      // (실제 지도 도로는 사선·곡선이라 단면이 1~2칸 흔들린다 → 차이 3칸 이상(골목 입구·교차로)만 거른다)
+      for (let k = -2; k <= 3; k++) {
+        const px = alongX ? x + k : x, py = alongX ? y : y + k;
+        if (!road(px, py)) return false;
+        const [a2, b2] = span(px, py, alongX);
+        if (Math.abs((b2 - a2) - (b - a)) > 2 || b2 - a2 + 1 > 12) return false;
+      }
       const width = b - a + 1;
       let c0: number;
       // 가장자리 바깥 칸이 인도·풀밭이면 반은 인도에 걸쳐 세운다(도로는 1칸만 차지). 넓은 도로면 도로 위 가장자리에.
@@ -926,37 +955,99 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
       const alongX = alongXAt(x, y);
       let side = rng() < 0.5 ? -1 : 1, made = 0;
       for (let c = 0; c < n; c++) {
-        const off = zigzag ? c * 6 : c * 5;
-        const px = alongX ? x + off : x, py = alongX ? y : y + off;
-        if (tryCar(px, py, alongX, side)) made++;
+        // 지그재그: 차 길이 4 + 빈칸 6 → 차체 3.8타일 승용차가 S자로 빠져나갈 수 있는 간격
+        const off = zigzag ? c * 10 : c * 5;
+        // 놓을 수 없으면 도로를 따라 조금 밀거나 반대쪽 가장자리를 시도
+        let ok = false;
+        for (const sh of [0, 2, -2, 4, -4, 6]) {
+          const px = alongX ? x + off + sh : x, py = alongX ? y : y + off + sh;
+          if (tryCar(px, py, alongX, side) || (!zigzag && tryCar(px, py, alongX, -side))) { ok = true; break; }
+        }
+        if (ok) made++;
         if (zigzag) side = -side;
       }
       return made;
     };
     const avoidCity = (x: number, y: number) => otherCities.some(o => Math.hypot(x - o.cx, y - o.cy) < o.r * C.neighborCityMul);
-    // ---- 외곽 검문선: 링과 만나는 도로마다 지그재그 잔해 ----
-    if (C.checkpoints.enabled) {
+    // ---- 외곽 차단선: 통제센터를 둘러싼 고리 위 차량 통행 칸을 차량 행렬로 막고 검문 통로만 연다 ----
+    // 고리는 통제센터 기준 반경 RC.radius. 인접 도시(남양주 등) 쪽은 그 도시 중심부(neighborKeep×반경)를 침범하지 않게 안쪽으로 휜다.
+    const RC = C.ring;
+    {
       const CWh = (s(52) >> 1) + s(6), CHh = (s(44) >> 1) + s(6);
-      let ringR = 0;
-      for (const [dx, dy] of [[-CWh, -CHh], [CWh, -CHh], [-CWh, CHh], [CWh, CHh]]) ringR = Math.max(ringR, Math.hypot(ctlX + dx - rg.cx, ctlY + dy - rg.cy));
-      ringR = Math.max(ringR + s(2), R * C.checkpoints.radiusMul);
-      stats.ringR = Math.round(ringR);
+      const minR = Math.hypot(CWh, CHh) + 4;
+      const baseR = Math.max(minR, RC.radius);
+      stats.ringR = Math.round(baseR);
+      const N = 1440;
+      const pts: [number, number][] = [];
+      for (let k = 0; k < N; k++) {
+        const ang = (k / N) * Math.PI * 2, ca = Math.cos(ang), sa = Math.sin(ang);
+        let r = baseR;
+        while (r > minR && otherCities.some(o => Math.hypot(ctlX + ca * r - o.cx, ctlY + sa * r - o.cy) < o.r * RC.neighborKeep)) r -= 1;
+        pts.push([ctlX + ca * r, ctlY + sa * r]);
+      }
+      const opens = RC.openingsDeg.map(d => (d * Math.PI) / 180);
+      const inOpening = (x: number, y: number) => {
+        const ang = Math.atan2(y - ctlY, x - ctlX), rr = Math.hypot(x - ctlX, y - ctlY);
+        return opens.some(o => Math.abs(Math.atan2(Math.sin(ang - o), Math.cos(ang - o))) * rr < RC.openingHalf);
+      };
+      if (RC.enabled) {
+        const ringSet = new Set<number>();
+        const ringList: [number, number, number][] = [];
+        stampPolyline([...pts, pts[0]], 1.0, (x, y) => {
+          if (!inBox(x, y) || !drv(x, y) || inOpening(x, y)) return;
+          const i = idx(x, y);
+          if (ringSet.has(i)) return;
+          ringSet.add(i); ringList.push([x, y, Math.atan2(y - ctlY, x - ctlX)]);
+        });
+        ringList.sort((p1, p2) => p1[2] - p2[2]);
+        const covered = new Set<number>();
+        for (const [x, y] of ringList) {
+          if (covered.has(idx(x, y)) || tiles[idx(x, y)] === T.WRECK) continue;
+          let hx = 0, hy = 0;
+          for (let k = -3; k <= 3; k++) { if (ringSet.has(idx(x + k, y))) hx++; if (ringSet.has(idx(x, y + k))) hy++; }
+          const alongX = hx >= hy;
+          let bestCells: number[] = [], bestCov = -1;
+          for (const o of [0, -1]) for (const o2 of [0, -1, -2]) {
+            const cells: number[] = [];
+            let cov = 0;
+            for (let k = -1; k <= 2; k++) for (let j = 0; j < 2; j++) {
+              const xx = alongX ? x + k + o2 + 1 : x + o + j, yy = alongX ? y + o + j : y + k + o2 + 1;
+              if (!inb(xx, yy) || !inBox(xx, yy)) continue;
+              const t = tiles[idx(xx, yy)];
+              if (!TILES[t].drive || blockedNear(xx, yy) || (reserved[idx(xx, yy)] && !isRoadLike(t) && t !== T.CONCRETE)) continue;
+              cells.push(idx(xx, yy));
+              if (ringSet.has(idx(xx, yy)) && !covered.has(idx(xx, yy))) cov++;
+            }
+            if (cells.includes(idx(x, y)) && cov > bestCov) { bestCov = cov; bestCells = cells; }
+          }
+          if (!bestCells.length) continue;
+          const prev = bestCells.map(i => tiles[i]);
+          for (const i of bestCells) { tiles[i] = T.WRECK; covered.add(i); }
+          const xs = bestCells.map(i => i % W), ys = bestCells.map(i => (i / W) | 0);
+          const ox = Math.min(...xs), oy = Math.min(...ys);
+          ringPlaced.push({ cells: bestCells, prev, obj: { x: ox, y: oy, w: Math.max(...xs) - ox + 1, h: Math.max(...ys) - oy + 1, dir: alongX ? 0 : 1 } });
+          stats.ringTiles += bestCells.length;
+        }
+        stats.ringCars = ringPlaced.length;
+      }
+      // 검문 통로(고리를 끄면 고리와 만나는 모든 도로): 지그재그 감속 구간
       const done: [number, number][] = [];
-      const steps = Math.ceil(2 * Math.PI * ringR);
-      for (let k = 0; k < steps; k++) {
-        const ang = (k / steps) * Math.PI * 2;
-        const x = Math.round(rg.cx + Math.cos(ang) * ringR), y = Math.round(rg.cy + Math.sin(ang) * ringR);
-        if (!road(x, y) || avoidCity(x, y) || done.some(([px, py]) => Math.hypot(px - x, py - y) < 14)) continue;
+      for (const [fx, fy] of pts) {
+        const x = Math.round(fx), y = Math.round(fy);
+        if (RC.enabled && !inOpening(x, y)) continue;
+        if (!road(x, y) || done.some(([px, py]) => Math.hypot(px - x, py - y) < 16)) continue;
         done.push([x, y]);
-        const n = group(x, y, C.checkpoints.carsPerSide * 2, true);
-        stats.ringCars += n;
+        stats.checkpointCars += group(x, y, RC.checkpointCars, true);
       }
     }
     // ---- 일반 잔해 ----
-    for (let a = 0; a < C.maxAttempts && stats.clusters < target; a++) {
-      const x = rint(rng, bx0 + 4, bx0 + bw - 5), y = rint(rng, by0 + 4, by0 + bh - 5);
+    // 후보: 반경 안 도로 칸 (무작위 좌표 추출은 대부분 도로가 아닌 칸에 떨어져 시도가 낭비된다)
+    const roadCells: number[] = [];
+    for (let y = by0 + 4; y < by0 + bh - 4; y++) for (let x = bx0 + 4; x < bx0 + bw - 4; x++) if (road(x, y) && Math.hypot(x - rg.cx, y - rg.cy) <= R) roadCells.push(idx(x, y));
+    for (let a = 0; roadCells.length && a < C.maxAttempts && placed.length + ringPlaced.length < target; a++) {
+      const ci = roadCells[Math.floor(rng() * roadCells.length)];
+      const x = ci % W, y = (ci / W) | 0;
       const d = Math.hypot(x - rg.cx, y - rg.cy) / R;
-      if (d > 1 || !road(x, y)) continue;
       if (avoidCity(x, y)) continue;
       if (rng() > (d < C.coreRadius ? C.coreProb : d < 0.85 ? C.midProb : C.outerProb)) continue;
       const acc = rng() < (d < C.coreRadius ? C.accidentCoreChance : C.accidentChance);
@@ -971,9 +1062,10 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
       const n = Math.max(1, Math.ceil(placed.length * 0.05));
       for (let i = 0; i < n && placed.length; i++) { const p = placed.pop()!; p.cells.forEach((ci, j) => { tiles[ci] = p.prev[j]; }); undone++; }
     }
+    stats.undone = undone;
     if (undone) facLog.push(`서울 잔해: 차량 경로 보장을 위해 ${undone}대 되돌림`);
-    for (const p of placed) { wreckObjs.push(p.obj); stats.tiles += p.cells.length; }
-    stats.wrecks = placed.length;
+    for (const p of [...ringPlaced, ...placed]) { wreckObjs.push(p.obj); stats.tiles += p.cells.length; }
+    stats.wrecks = placed.length + ringPlaced.length;
     stats.corridors = gatesReached();
     return stats;
   }
