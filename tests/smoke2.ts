@@ -360,7 +360,7 @@ async function phase2(url: string) {
   await sleep(300);
   check('P2 사망 메시지(원인·생존시간·재출생 시각)', !!dm.info.causeText && dm.respawnAt > 0, `${dm.info.causeText} 생존 ${dm.info.survivedSec}s respawnAt=${dm.respawnAt}`);
   const sDead = P2.self!;
-  check('P2 사망 시 인벤토리 비움 + 드롭 생성', sDead.alive === false && sDead.inv.every(i => !i) && P2.ents.some(e => e.k === 'd'), `이전 ${nInv}개 → 드롭 ${P2.ents.filter(e => e.k === 'd').length}개`);
+  check('P2 사망 시 인벤토리 비움 + 드롭 생성', sDead.alive === false && sDead.inv.every(i => !i) && P2.ents.some(e => e.k === 'd'), `이전 ${nInv}개 → 드롭 ${P2.ents.filter(e => e.k === 'd').length}개 (alive=${sDead.alive}, 남은 칸 ${sDead.inv.filter(Boolean).map(i => i!.id).join(',') || 0})`);
   P2.send({ t: 'spawn', region: 'busan', profession: 'courier' });
   const rw: any = await P2.waitFor(m => m.t === 'error' && (m as any).code === 'respawn_wait', 3000, 'respawn wait');
   check('P2 재출생 대기 중 출생 거부', !!rw, rw.msg);

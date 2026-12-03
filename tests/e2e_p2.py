@@ -540,6 +540,8 @@ async def main():
                   for it in items[:-1]:
                       await B.evaluate(f"__qaAct({{k:'take', box:{{t:'c', id:{o['id']}}}, uid:{it['uid']}}})")
                   last = items[-1]
+                  # actResult 뒤에 self 가 따로 오므로, 기준 수량은 B 가 방금 가져간 결과가 반영된 뒤에 잰다 (판정 조건은 그대로)
+                  await B.wait_for_timeout(500)
                   cntA0 = await A.evaluate(f"(__SK.self.inv||[]).filter(i=>i&&i.id==='{last['id']}').reduce((a,i)=>a+i.q,0)")
                   cntB0 = await B.evaluate(f"(__SK.self.inv||[]).filter(i=>i&&i.id==='{last['id']}').reduce((a,i)=>a+i.q,0)")
                   sa_ = await A.evaluate(f"__qaAct({{k:'search', box:{{t:'c', id:{o['id']}}}}})")
@@ -603,7 +605,7 @@ async def main():
         except Exception: pass
     passed = sum(1 for r in results if r['ok'])
     print(f'\n실제 브라우저 Phase 2 시나리오: {passed}/{len(results)} 통과')
-    with open(os.path.join(ROOT, 'var', 'e2e_p2_result.json'), 'w') as f:
+    with open(os.path.join(ROOT, 'var', 'e2e_p2_result.json'), 'w', encoding='utf8') as f:
         json.dump({'results': results, 'notes': notes}, f, ensure_ascii=False, indent=1)
     sys.exit(0 if passed == len(results) else 1)
 

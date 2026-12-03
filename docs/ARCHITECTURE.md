@@ -198,3 +198,34 @@ export class GameSim {
   - `Engine.viewPos()`: 표시용 보간 위치. 게임 판정에는 `renderPos()`를 쓴다.
   - 미로드 청크는 예측에서 막힘으로 처리한다.
 - **실행:** 기본 HOST `127.0.0.1`(LAN은 `HOST=0.0.0.0`). `SK_PID_FILE`(실행 스크립트 전용), `SK_SEED`(테스트 방 고정 시드).
+
+# Phase 3 구조 (2026-12-03)
+
+## P3-1. 새 모듈
+| 모듈 | 역할 |
+|---|---|
+| `server/game/ActiveArea.ts` | 청크 활성 등급 `tierAt(x,y)` (2 활성 / 1 인접 / 0 원거리) |
+| `server/game/spatial.ts` | 공간 해시 격자 `SpatialHash` (컨테이너·NPC 반경 검색) |
+| `server/game/ActiveArea.ts` `NoiseSystem` | 게임 내 소음 `emit` / `loudestAt` (같은 출처 하나로 갱신, 만료, 상한) |
+| `server/disaster/*` | 재난 (`docs/DISASTER_SYSTEM.md`) |
+| `server/npc/*` | NPC (`docs/NPC_SYSTEM.md`) |
+| `shared/disaster.ts` | 재난 진행 단계·강도 공용 식 |
+
+## P3-2. SimCore 연결 지점
+- `core.env`: `ambientAt` `gripAt` `vehicleSpeed` `pumpsWork` `zone` `lootMul` — 기본값은 재난 없음. `DisasterManager` 가 덮어쓴다.
+- `core.active`, `core.noise`, `core.npcs`(NpcManager | null), `core.perf`(활성·NPC·경로·재난 처리 시간).
+- 피해는 모두 `applyDamage(core, c, amount, cause, opts)` 한 경로 (원인: `npc` `disaster` `drowning` `environment` …, `player` 는 Phase 4).
+- 틱 순서 (`GameSim.tick`): 입력(Room 이 먼저 적용) → 활성 영역·소음 정리(0.5초마다) → 차량 → 재난(`disasters.tick`) → NPC(`npcs.tick`) → 캐릭터 생존 상태 → 표적 등.
+
+## P3-3. 프로토콜 추가
+- S2C `disasters` (1Hz 이하, 바뀔 때만), FxKind `lightning` `shot` `npcHit` `npcDie` `bite`.
+- `EntSnap.k` 에 `'n'`(NPC). C2S Action `{k:'talk', npc}` (서버가 존재·거리 2.2·벽 검증).
+- `/data/npcs.json` 화이트리스트 추가.
+
+## P3-4. GameSim 옵션·환경 변수
+- `new GameSim(world, {..., disasters, director, npcs, ambientNpcs})` — 단위 테스트는 기본 꺼짐, 실제 방은 켜짐.
+- `SK_DISASTERS=0`, `SK_DIRECTOR=0`, `SK_NPCS=0`, `SK_AMBIENT=0`.
+- 개발 훅(`SK_TEST_HOOKS=1` 전용): `disaster` `endDisaster` `disasterInfo` `timeWarp` `tile` `spawnNpc` `npcInfo` `clearNpcs`.
+
+## P3-5. 방 루프
+`Room.startLoop`: 목표 시각을 따라가는 `setTimeout` 루프 (밀린 틱 최대 4개 따라잡기, 더 밀리면 포기). `setInterval` 은 Windows 에서 50ms 요청이 57~59ms 가 되어 고정 dt 시뮬레이션이 느려졌다.

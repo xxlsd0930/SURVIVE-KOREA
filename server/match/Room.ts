@@ -82,7 +82,30 @@ export class Room {
         this.genProgress = '지도 생성 실패';
         this.end('지도 생성 실패');
       });
-    this.timer = setInterval(() => this.tick(), 1000 / TICK_HZ);
+    this.startLoop();
+  }
+
+  /**
+   * 고정 20Hz 루프. setInterval 은 Windows 에서 50ms 요청이 57~59ms 로 늘어나 시뮬레이션(고정 dt)이 실제보다 ~15% 느려지고
+   * 스냅샷이 117ms 간격이 된다(가상 6인 부하에서 실측, Phase 3 기능을 꺼도 같음). 목표 시각을 따라가며 밀린 틱은 최대 4개까지 따라잡는다.
+   */
+  private nextTickAt = 0;
+  private startLoop() {
+    const STEP = 1000 / TICK_HZ;
+    this.nextTickAt = performance.now() + STEP;
+    const loop = () => {
+      if (!this.timer) return;
+      let now = performance.now(), n = 0;
+      while (now >= this.nextTickAt && n < 4) {
+        this.tick(); n++;
+        if (!this.timer) return; // tick 안에서 방이 끝남
+        this.nextTickAt += STEP;
+        now = performance.now();
+      }
+      if (now - this.nextTickAt > STEP * 4) this.nextTickAt = now + STEP; // 너무 밀림(서버 정지 등): 따라잡기 포기
+      this.timer = setTimeout(loop, Math.max(0, this.nextTickAt - now));
+    };
+    this.timer = setTimeout(loop, STEP);
   }
 
   // ---------- 정보 ----------
@@ -551,7 +574,7 @@ export class Room {
   }
 
   destroy() {
-    if (this.timer) clearInterval(this.timer);
+    if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     for (const p of this.players.values()) if (p.conn) { p.conn.room = null; }
   }

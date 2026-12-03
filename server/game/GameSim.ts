@@ -22,7 +22,8 @@ import { NpcManager } from '../npc/NpcManager';
 export interface SimInput { seq: number; mx: number; my: number; run: boolean; aim: number; thr?: number; steer?: number; brake?: boolean }
 export type { SimEvent };
 
-const SELF_MIN_INTERVAL = 0.2; // 최대 5Hz
+// 최대 5Hz. Room 이 4틱(200ms)마다 보내므로 문턱은 그보다 약간 낮게 — 같은 0.2 면 틱 지터로 199ms 가 나올 때 한 번 건너뛰어 2.5Hz 가 된다
+const SELF_MIN_INTERVAL = 0.18;
 const VEH_SELF_INTERVAL = 0.5;
 
 export class GameSim {

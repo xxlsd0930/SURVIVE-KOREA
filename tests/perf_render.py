@@ -15,6 +15,7 @@ ap.add_argument('--seed', default='12345')
 ap.add_argument('--secs', type=float, default=6.0)
 ap.add_argument('--shots', default=None, help='장면별 스크린샷 저장 폴더')
 ap.add_argument('--cpu', type=float, default=1.0, help='CDP CPU 감속 배율(4 = 저사양 PC 근사)')
+ap.add_argument('--p3', action='store_true', help='Phase 3 장면(재난 날씨·NPC 다수)만 측정')
 args = ap.parse_args()
 ROOT = os.path.abspath(args.root)
 PORT = 21000 + random.randint(0, 900)
@@ -29,6 +30,17 @@ SCENES = [
     ('서울 도심 잔해 구간 (줌1)', 'seoul', 'seoul_core', 1.0, None),
     ('서울 도심 (줌2, 달리기)', 'seoul', 'seoul_core', 2.0, ['KeyD', 'ShiftLeft']),
 ]
+
+# Phase 3 장면: (이름, 지역, 위치, 줌, 키, 준비 디버그 명령[]) — 재난·NPC는 개발 훅으로 만든다(렌더 측정 전용).
+# NPC는 시민(우호, 이름표 항상 표시 → 그리기 비용이 더 큰 쪽)을 쓴다. 적대 NPC는 측정 중 캐릭터를 죽여 장면이 바뀐다.
+P3_SCENES = [
+    ('부산 출생점 (줌2, 재난·NPC 없음)', 'busan', None, 2.0, None, []),
+    ('부산 태풍 비·안개 (줌2)', 'busan', None, 2.0, None, [('disaster', {'id': 'typhoon', 'here': True, 'warn': 0, 'dur': 300, 'mag': 3})]),
+    ('부산 태풍 + NPC 30 (줌2)', 'busan', None, 2.0, None, [('spawnNpc', {'id': 'civilian', 'n': 30, 'dist': 7})]),
+    ('부산 태풍 + NPC 30 (줌1)', 'busan', None, 1.0, None, []),
+    ('부산 태풍 + NPC 30 (줌2, 걷기)', 'busan', None, 2.0, ['KeyD'], []),
+]
+if args.p3: SCENES = P3_SCENES
 
 PROBE = """() => {
   const e = window.__SK_engine; if (!e) return false;
@@ -94,7 +106,9 @@ async def main():
             ok = await wait_until(pg, "window.__SK_engine !== undefined && window.__SK.screen === 'region'", 120)
             if not ok: raise RuntimeError('게임 시작 화면에 도달하지 못함: ' + str(await pg.evaluate("window.__SK.screen")))
             cur_region = None
-            for name, region, where, zoom, keys in SCENES:
+            for sc_def in SCENES:
+                name, region, where, zoom, keys = sc_def[:5]
+                setup = sc_def[5] if len(sc_def) > 5 else []
                 if cur_region is None:
                     await pg.evaluate(f"__SK.net.send({{t:'spawn', region:'{region}', profession:'mechanic'}})")
                     await wait_until(pg, "window.__SK.me && window.__SK.me.spawned && window.__SK.hud.alive !== false", 30)
@@ -103,6 +117,9 @@ async def main():
                     # 서울 통제센터 남쪽 도심 도로 (통제센터 (518.5,619.5)) — 사망·재출생 없이 순간이동
                     await dbg(pg, 'tp', x=518, y=690)
                     cur_region = 'seoul_core'
+                for op, kw in setup:
+                    res = await dbg(pg, op, **kw)
+                    print(f'  [hook] {op} {kw} → {str(res)[:80]}', flush=True)
                 await pg.evaluate(f"(() => {{ const e = window.__SK_engine; e.zoom = {zoom}; e.zoomTarget = {zoom}; }})()")
                 await pg.evaluate(PROBE)
                 await pg.wait_for_timeout(2500)  # 청크 수신·지면 캐시 생성 안정화

@@ -438,7 +438,7 @@ export function stepIIITests(): R[] {
     return sev(late) > sev(early) && actL > actE ? `위험도+규모 평균 초반 ${sev(early).toFixed(2)} → 후반 ${sev(late).toFixed(2)}, 평균 동시 ${actE.toFixed(2)} → ${actL.toFixed(2)}` : `✗ ${sev(early)} ${sev(late)} ${actE} ${actL}`;
   });
 
-  test('디렉터: 구현된 재난만 후보 (NPC 등장 재난은 NPC 시스템 연결 전 제외), 랜덤 발생은 forced=false', () => {
+  test('디렉터: 구현된 재난만 후보 (NPC 시스템이 꺼진 방에서는 NPC 등장 재난 제외), 랜덤 발생은 forced=false', () => {
     const L2 = runLong();
     const spawnTypes = Object.values(DISASTERS).filter(d => d.effects.some(e => e.type === 'spawn')).map(d => d.id);
     const { mgr } = mk();

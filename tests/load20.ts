@@ -74,11 +74,13 @@ async function main() {
     const cpu0 = procCpuTicks(srv.pid!), wall0 = Date.now();
     const clk = 100; // USER_HZ
     let healthFail = 0;
+    let p3: any = null, maxNpc = 0, maxDis = 0;
     const end = Date.now() + MOVE_SEC * 1000;
     while (Date.now() < end) {
       try {
         const h: any = await (await fetch(`${base}/api/health`)).json();
         tick.push(h.maxTickMs); rss.push(h.rssMB);
+        const r3 = h.tick?.[0]?.p3; if (r3) { p3 = r3; maxNpc = Math.max(maxNpc, r3.npcs ?? 0); maxDis = Math.max(maxDis, r3.disasters ?? 0); }
       } catch { healthFail++; }
       await sleep(500);
     }
@@ -99,7 +101,7 @@ async function main() {
       snapIntervalMs: summarize(intervals),
       snapsPerBot: { min: Math.min(...snapsPer), max: Math.max(...snapsPer), expected: expectedSnaps },
       ackDelayMs: summarize(ackDelay), wsPingRttMs: summarize(rtt),
-      disconnects: disconnects.length, errors: errors.length, errorSamples: errors.slice(0, 5), healthFail, spawnedBots: moved,
+      disconnects: disconnects.length, errors: errors.length, errorSamples: errors.slice(0, 5), healthFail, spawnedBots: moved, phase3: p3 ? { maxNpc, maxDisasters: maxDis, last: p3 } : null,
     };
     console.log(JSON.stringify(res, null, 2));
     fs.mkdirSync(path.join(ROOT, 'var'), { recursive: true });
