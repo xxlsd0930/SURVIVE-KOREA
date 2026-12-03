@@ -25,6 +25,8 @@ export interface MapGen {
   seed: number; tiles: Uint8Array; buildings: Building[]; containers: ContainerSpawn[]; vehicles: VehicleSpawn[]; npcs: NpcSpawn[];
   regions: RegionPlace[]; towns: { name: string; x: number; y: number }[]; control: { x: number; y: number }; ports: { x: number; y: number; region: string }[];
   coastDist: Uint8Array; genMs: number;
+  /** Phase 3: 게임용 상대 고도 0~255 (지형 생성 단계의 추정값 — 실측 고도 아님). 침수 확산 판정용 */
+  elev?: Uint8Array;
   /** 실제 지리 데이터 사용 시 타일별 출처 비트 (realBase.PROV). 절차 생성만 쓰면 undefined */
   provenance?: Uint8Array;
   source: 'procedural' | 'real';
@@ -826,7 +828,9 @@ export function generateMap(seed: number, onProgress?: (msg: string) => void, op
     provenance = Uint8Array.from(real.prov);
     for (let i = 0; i < W * H; i++) if (tiles[i] !== real.tiles[i]) provenance[i] |= PROV.GENERATED;
   }
-  return { seed, tiles, buildings, containers, vehicles, npcs, regions, towns, control: { x: ctlX + 0.5, y: ctlY + 0.5 }, ports, coastDist: waterDist, genMs: Date.now() - t0, provenance, source: real ? 'real' : 'procedural', stats: { seoulWrecks: wreckStats, facilities: facLog, vehicleOverlapRejected: vehOverlapRejected, access: { containers: containers.length, unreachable: reach.bad.length - relocated, relocated, missing } }, wrecks: wreckObjs };
+  const elev8 = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) elev8[i] = Math.max(0, Math.min(255, Math.round(elev[i] * 160)));
+  return { seed, tiles, buildings, containers, vehicles, npcs, regions, towns, control: { x: ctlX + 0.5, y: ctlY + 0.5 }, ports, coastDist: waterDist, elev: elev8, genMs: Date.now() - t0, provenance, source: real ? 'real' : 'procedural', stats: { seoulWrecks: wreckStats, facilities: facLog, vehicleOverlapRejected: vehOverlapRejected, access: { containers: containers.length, unreachable: reach.bad.length - relocated, relocated, missing } }, wrecks: wreckObjs };
 
   // ================= helpers =================
   /**

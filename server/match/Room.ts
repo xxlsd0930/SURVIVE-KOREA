@@ -3,7 +3,7 @@ import { TickStats } from './TickStats';
 import crypto from 'node:crypto';
 import type { LobbyPlayer, RoomInfo, RoomMode, RoomPhase, S2C, MapPlayer, Action, ProfessionId } from '../../shared/protocol';
 import { TICK_HZ, SNAPSHOT_EVERY, DAY_LENGTH_SEC, SESSION_SEC, SPAWN_PROTECT_SEC, MAX_PLAYERS, WORLD_W, WORLD_H, CHUNK, OVERVIEW_SCALE, VIEW_RADIUS } from '../../shared/constants';
-import { REGIONS } from '../data';
+import { REGIONS, DISASTERS } from '../data';
 import { World } from '../world/World';
 import { Player, visibleEnts } from './PlayerManager';
 import { GameSim } from '../game/GameSim';
@@ -23,6 +23,8 @@ export const JOIN_CUTOFF_SEC = envNum('JOIN_CUTOFF_SEC', 300);
 /** self/box 전송 주기 (틱) — 최대 5Hz */
 const SELF_EVERY_TICKS = Math.max(1, Math.round(TICK_HZ / 5));
 const NEAR_CHAT = 30;
+/** Phase 3: 재난 시스템 (SK_DISASTERS=0 이면 끔 — 기존 회귀 테스트를 재난 없는 조건으로 돌릴 때) */
+const DISASTERS_ON = process.env.SK_DISASTERS !== '0';
 /** 컨테이너 엔티티 스냅샷 반경 (VIEW_RADIUS 이하) */
 const CONTAINER_VIEW = Math.min(VIEW_RADIUS, envNum('CONTAINER_VIEW', 24));
 
@@ -64,7 +66,7 @@ export class Room {
       .then((w) => {
         if (this.phase === 'ended') return;
         this.world = w;
-        this.sim = new GameSim(w, { seed: this.seed, practice: this.mode === 'practice', now: () => this.elapsedSec() });
+        this.sim = new GameSim(w, { seed: this.seed, practice: this.mode === 'practice', now: () => this.elapsedSec(), disasters: DISASTERS_ON });
         this.genProgress = null;
         this.phase = 'lobby';
         this.broadcastLobby();
@@ -117,6 +119,7 @@ export class Room {
     p.disconnectedAt = 0;
     p.sentChunks.clear(); // 새 연결은 청크를 처음부터 받는다
     p.inputs = [];
+    p.dVer = -1; p.dAl = ''; p.dCver.clear(); // 재난 상태도 처음부터 (재접속 복원)
     if (this.sim && this.sim.hasCharacter(p.id)) {
       // 재접속: 캐릭터 복원 + 본인 상태 전체 재전송, 열린 상자는 닫힘
       this.sim.setConnected(p.id, true);
@@ -300,7 +303,32 @@ export class Room {
       case 'kill': res = { ok: true, dealt: this.sim.damage(p.id, 1e6, 'environment' as never) }; break;
       case 'bleed': this.sim.addBleed(p.id, num(d.rate, 1)); res = { ok: true }; break;
       case 'infect': this.sim.addInfection(p.id, num(d.amount, 10)); res = { ok: true }; break;
-      case 'stats': res = { ok: true, stats: this.sim.stats(), me: this.sim.me(p.id) }; break;
+      case 'stats': res = { ok: true, stats: this.sim.stats(), me: this.sim.me(p.id), p3: this.sim.phase3Stats() }; break;
+      // ---- Phase 3 개발자 테스트 (강제 재난은 forced=true 로 표시되어 랜덤 발생과 구분된다) ----
+      case 'disaster': {
+        const mgr = this.sim.disasters;
+        if (!mgr) { res = { ok: false, msg: 'disasters off' }; break; }
+        const id = typeof d.id === 'string' ? d.id : 'earthquake';
+        const here = d.here === true;
+        const region = typeof d.region === 'string' ? d.region : here ? (this.world!.regionIdAt(p.x, p.y) ?? null) : null;
+        const def = DISASTERS[id];
+        if (!def) { res = { ok: false, msg: 'unknown disaster' }; break; }
+        const pl = typeof d.x === 'number' && typeof d.y === 'number' ? [d.x, d.y] : here ? [p.x, p.y] : mgr.placeFor(def, region);
+        const dd = mgr.create(id, { region, x: pl?.[0] as number | undefined, y: pl?.[1] as number | undefined, mag: num(d.mag, 2), warn: typeof d.warn === 'number' ? d.warn : undefined, dur: typeof d.dur === 'number' ? d.dur : undefined, forced: true });
+        res = dd ? { ok: true, did: dd.id, x: Math.round(dd.x), y: Math.round(dd.y), r: Math.round(dd.r), startAt: dd.startAt, endAt: dd.endAt } : { ok: false };
+        break;
+      }
+      case 'endDisaster': {
+        const mgr = this.sim.disasters;
+        if (!mgr) { res = { ok: false }; break; }
+        const list = mgr.list.filter(x => !x.ended && (d.did === undefined || x.id === d.did));
+        for (const x of list) mgr.end(x);
+        res = { ok: true, ended: list.length };
+        break;
+      }
+      case 'disasterInfo': res = { ok: true, stats: this.sim.disasters?.stats() ?? null, list: this.sim.disasters?.list.map(x => this.sim!.disasters!.view(x, false)) ?? [] }; break;
+      case 'timeWarp': { const sec = num(d.sec, 0); if (sec > 0 && sec <= 1800) { this.startedAt -= sec * 1000; res = { ok: true, elapsed: this.elapsedSec() }; } else res = { ok: false }; break; }
+      case 'tile': { const tx = num(d.x, p.x), ty = num(d.y, p.y); res = { ok: true, t: this.world!.get(tx, ty) }; break; }
       // 순간이동: 테스트에서 길찾기 없이 대상 옆에 서기 위함. GameSim 공개 API 에 없어서 내부 상태를 직접 바꾼다(테스트 전용).
       case 'tp': case 'tpBehindWall': {
         const tx = num(d.x, p.x), ty = num(d.y, p.y);
@@ -351,6 +379,7 @@ export class Room {
     const text = cleanText(raw);
     if (!text) return;
     p.lastChatAt = now;
+    if (ch === 'all' && this.sim?.disasters?.flags.comms) return conn.send({ t: 'error', msg: '통신망 마비로 전체 채팅을 쓸 수 없습니다. (근거리 채팅은 가능)', code: 'comms' });
     const msg: S2C = { t: 'msg', kind: 'chat', text, from: p.name, ch };
     for (const q of this.players.values()) {
       if (!q.conn) continue;
@@ -388,6 +417,7 @@ export class Room {
       if (dirty.length) for (const p of this.players.values()) p.resendDirty(w, dirty);
       if (this.tickN % SNAPSHOT_EVERY === 0) this.sendSnapshots(now);
       if (this.tickN % MAP_EVERY_TICKS === 0) this.sendMap();
+      if (this.tickN % TICK_HZ === 5) this.sendDisasters();
       if (this.elapsedSec() >= SESSION_LEN) this.end('세션 시간 30분이 종료되었습니다. (승리·패배 판정은 Phase 5에서 구현 예정)');
     }
     this.lastTickMs = performance.now() - t0;
@@ -458,9 +488,27 @@ export class Room {
       // TODO(Phase4): 일반 생존자는 도시/구역 단위로만, 파티원은 정확 좌표, 악명자는 구역+최근 확인 시각
       list.push({ id: p.id, n: p.name, x: Math.round(p.x), y: Math.round(p.y) });
     }
+    // Phase 3 통신망 마비: 지도상 다른 생존자 위치가 끊긴다 (본인 위치만)
+    const comms = !!this.sim?.disasters?.flags.comms;
     for (const p of this.players.values()) {
       if (!p.conn) continue;
-      p.conn.send({ t: 'map', players: list.map(q => (q.id === p.id ? { ...q, me: true } : q)), regionCounts });
+      p.conn.send({ t: 'map', players: comms ? list.filter(q => q.id === p.id).map(q => ({ ...q, me: true })) : list.map(q => (q.id === p.id ? { ...q, me: true } : q)), regionCounts: comms ? {} : regionCounts });
+    }
+  }
+
+  /** Phase 3 재난 상태 전송: 바뀐 경우에만 (재난 버전·경보 대상 변화), 지도 칸은 바뀐 재난만 */
+  private sendDisasters() {
+    const mgr = this.sim?.disasters;
+    if (!mgr) return;
+    const time = Math.round(this.elapsedSec() * 100) / 100;
+    for (const p of this.players.values()) {
+      if (!p.conn) continue;
+      const al = mgr.alertsFor(p.x, p.y, p.hasChar);
+      const alKey = al.join(',');
+      if (p.dVer === mgr.ver && p.dAl === alKey) continue;
+      p.dVer = mgr.ver; p.dAl = alKey;
+      const list = mgr.list.map(d => { const send = p.dCver.get(d.id) !== d.cver; if (send) p.dCver.set(d.id, d.cver); return mgr.view(d, send); });
+      p.conn.send({ t: 'disasters', time, list, al, flags: { ...mgr.flags }, news: mgr.news.slice(-12) });
     }
   }
 

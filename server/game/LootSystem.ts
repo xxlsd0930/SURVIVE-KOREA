@@ -74,7 +74,7 @@ export function rollLoot(core: SimCore, cont: ContainerEnt, searcher?: Character
     if (id === '@SPECIALTY') { if (!region?.specialty) continue; id = region.specialty; }
     const it = ITEMS[id];
     if (!it) continue;
-    let ww = w * (gradeMul[it.grade] ?? 1);
+    let ww = w * (gradeMul[it.grade] ?? 1) * core.env.lootMul(cont.x, cont.y, id);
     if (searcher?.prof.bonus.foodLootBonus && (it.cat === 'food' || it.cat === 'special') && (cont.btype === 'farmhouse' || cont.btype === 'market')) ww *= 1 + searcher.prof.bonus.foodLootBonus;
     table.push({ id, w: ww, a, b });
   }
@@ -85,6 +85,8 @@ export function rollLoot(core: SimCore, cont: ContainerEnt, searcher?: Character
   // 빈 컨테이너도 일정 확률로 존재 (현실감) — 생존 숙련도가 높으면 추가 뽑기
   if (rng() < 0.12 && !cont.specialty) rolls = 0;
   if (searcher && rng() < lvBonus(searcher, 'survival') * BAL.progression.effects.survivalExtraRollPerLv) rolls++;
+  // Phase 3: 붕괴·화재로 손상된 건물은 내용물 절반 (특산품 보장 컨테이너는 아래에서 보장 유지)
+  if (cont.damaged) rolls = Math.floor(rolls / 2);
   for (let k = 0; k < rolls; k++) {
     let x = rng() * sum, e = table[0];
     for (const t of table) { x -= t.w; if (x <= 0) { e = t; break; } }

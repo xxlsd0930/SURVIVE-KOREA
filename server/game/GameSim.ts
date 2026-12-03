@@ -16,6 +16,7 @@ import { initVehicles, tickVehicles, enterVehicle, exitVehicle, switchSeat, refu
 import { applyDamage } from './DamageSystem';
 import { canSpawn as canSpawnFn, spawn as spawnFn } from './RespawnSystem';
 import { ITEMS } from '../data';
+import { DisasterManager } from '../disaster/DisasterManager';
 
 export interface SimInput { seq: number; mx: number; my: number; run: boolean; aim: number; thr?: number; steer?: number; brake?: boolean }
 export type { SimEvent };
@@ -27,11 +28,15 @@ export class GameSim {
   readonly core: SimCore;
   readonly vehicleInit: { created: number; skipped: number };
 
-  constructor(world: SimWorld, opts: { seed: number; practice: boolean; now: () => number }) {
+  /** Phase 3 재난 관리자 (opts.disasters 이고 월드가 지형 변경(set)을 지원할 때만) */
+  readonly disasters: DisasterManager | null = null;
+
+  constructor(world: SimWorld, opts: { seed: number; practice: boolean; now: () => number; disasters?: boolean }) {
     this.core = new SimCore(world, opts.seed, opts.practice, opts.now);
     initContainers(this.core);
     this.vehicleInit = initVehicles(this.core);
     initTargets(this.core);
+    if (opts.disasters && typeof world.set === 'function') this.disasters = new DisasterManager(this.core);
   }
 
   /** Phase 3 재난이 덮어쓸 환경 함수 */
@@ -119,6 +124,7 @@ export class GameSim {
       core.perf.activeMs = performance.now() - t0;
     }
     tickVehicles(core, dt);
+    this.disasters?.tick();
     for (const c of core.chars.values()) {
       if (!c.alive) continue;
       if (!c.gotInput || c.vehicle !== null) { c.moving = false; c.running = false; c.m = 0; }
@@ -369,6 +375,7 @@ export class GameSim {
     return {
       hotChunks: core.active.hotChunks, warmChunks: core.active.warmChunks, noises: core.noise.list.length, noisesEmitted: core.noise.emitted,
       activeMs: r2(p.activeMs), npcMs: r2(p.npcMs), npcThinks: p.npcThinks, pathReq: p.pathReq, pathMs: r2(p.pathMs), disasterMs: r2(p.disasterMs), mutatedTiles: p.mutatedTiles,
+      ...(this.disasters ? (() => { const d = this.disasters!.stats(); return { disasters: d.active, disastersTotal: d.created, chains: d.chains, chainsBlocked: d.chainsBlocked, floodTiles: d.flood + d.shallow, fireTiles: d.fire, roadBlocks: d.road, permTiles: d.perm }; })() : {}),
     };
   }
 }

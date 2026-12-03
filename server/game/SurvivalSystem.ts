@@ -7,6 +7,7 @@ import { SimCore, Character, clamp, r3 } from './core';
 import { lvBonus } from './ProgressionSystem';
 import { totalWeight, maxWeight } from './InventorySystem';
 import { applyDamage } from './DamageSystem';
+import { DCFG } from '../disaster/config';
 
 const S = BAL.survival;
 const E = BAL.progression.effects;
@@ -20,14 +21,18 @@ export function tickSurvival(core: SimCore, c: Character, dt: number) {
   const decayMul = (c.connected ? 1 : S.disconnectedDecayMul) * Math.max(0.5, 1 - lvBonus(c, 'survival') * E.survivalDecayPerLv);
   const running = c.running;
 
+  // Phase 3 재난 구역 효과 (폭염: 갈증·스태미나·체온, 폭설: 체온, 식량 부족: 허기 …). 실내·차량은 일부 완화
+  const z = core.env.zone(c.x, c.y);
+  const SH = DCFG.shelter;
+  const thirstMul = c.indoor ? 1 + (z.thirst - 1) * SH.indoorThirst : z.thirst;
   // 포만감·수분
-  c.food = clamp(c.food - S.foodDecay * (running ? S.runFoodMul : 1) * decayMul * dt, 0, 100);
-  c.water = clamp(c.water - S.waterDecay * (running ? S.runWaterMul : 1) * decayMul * dt, 0, 100);
+  c.food = clamp(c.food - S.foodDecay * (running ? S.runFoodMul : 1) * decayMul * z.hunger * dt, 0, 100);
+  c.water = clamp(c.water - S.waterDecay * (running ? S.runWaterMul : 1) * decayMul * thirstMul * dt, 0, 100);
 
   // 스태미나
   const maxSt = maxStamina(c);
   if (running) {
-    c.stamina -= S.staminaRunDrain * Math.max(0.5, 1 - lvBonus(c, 'endurance') * E.enduranceDrainPerLv) * dt;
+    c.stamina -= S.staminaRunDrain * Math.max(0.5, 1 - lvBonus(c, 'endurance') * E.enduranceDrainPerLv) * z.stamina * dt;
   } else {
     let regen = c.moving ? S.staminaRegenWalk : S.staminaRegenIdle;
     regen *= c.prof.stats.staminaRegenMul ?? 1;
@@ -35,6 +40,8 @@ export function tickSurvival(core: SimCore, c: Character, dt: number) {
     if (c.fatigue > S.tiredThreshold) regen *= 0.8;
     const sb = c.buffs.find(b => b.type === 'stamina');
     if (sb) regen *= 1 + sb.v;
+    regen /= Math.max(0.5, z.stamina); // 폭염 등: 회복 효율 감소
+    if (c.infection > S.infectionGrowStart) regen *= 1 - Math.min(0.5, (c.infection - S.infectionGrowStart) / 140); // 감염: 스태미나 회복 감소
     c.stamina += regen * dt;
   }
   c.stamina = clamp(c.stamina, 0, maxSt);
@@ -42,7 +49,7 @@ export function tickSurvival(core: SimCore, c: Character, dt: number) {
   if (c.runLock && c.stamina >= S.runResumeStamina) c.runLock = false;
 
   // 피로도
-  c.fatigue += S.fatigueGain * dt;
+  c.fatigue += S.fatigueGain * z.fatigue * dt;
   if (!c.moving && c.vehicle === null) c.fatigue -= (c.indoor ? S.fatigueIndoorIdleRecover : S.fatigueIdleRecover) * dt;
   c.fatigue = clamp(c.fatigue, 0, 100);
 
@@ -54,7 +61,9 @@ export function tickSurvival(core: SimCore, c: Character, dt: number) {
 
   // 체온 (Phase 3: env.ambientAt 를 재난이 덮어씀)
   const warmth = c.equip.body ? (ITEMS[c.equip.body.id]?.armor?.warmth ?? 0) : 0;
-  const eff = core.env.ambientAt(c.x, c.y) + warmth + (c.indoor ? 6 : 0) + (c.vehicle !== null ? 8 : 0);
+  // 재난 기온 변화(env.ambientAt 에 포함된 z.temp)는 실내·차량에서 일부만 받는다
+  const shelterT = c.vehicle !== null ? SH.vehicleTemp : c.indoor ? SH.indoorTemp : 1;
+  const eff = core.env.ambientAt(c.x, c.y) - z.temp * (1 - shelterT) + warmth + (c.indoor ? 6 : 0) + (c.vehicle !== null ? 8 : 0);
   if (eff < S.tempComfortLow) c.temp -= S.tempRate * (S.tempComfortLow - eff) * dt;
   else if (eff > S.tempComfortHigh) c.temp += S.tempRate * (eff - S.tempComfortHigh) * dt;
   else c.temp += clamp(S.bodyTemp - c.temp, -0.02 * dt, 0.02 * dt);
@@ -99,6 +108,8 @@ export function updateDerived(core: SimCore, c: Character) {
   const w = totalWeight(c), mw = maxWeight(c);
   if (w > mw * sp.overweightRatio) { sm *= sp.overweight; st.push('overweight'); }
   if (c.hp < maxHp(c) * 0.25) sm *= sp.lowHp;
+  // Phase 3: 재난 구역 보행 속도 (태풍 강풍·폭설) — 실내·차량 제외. 클라이언트 예측도 같은 sm 을 쓴다
+  if (c.vehicle === null && !c.indoor) { const zs = core.env.zone(c.x, c.y).speed; if (zs !== 1) sm *= zs; }
   if (c.bleed > 0) st.push('bleeding');
   if (c.infection > S.infectionGrowStart) { sm *= sp.infected; st.push('infected'); }
   if (c.temp < 35.5) st.push('cold');

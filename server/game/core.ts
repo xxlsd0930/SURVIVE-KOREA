@@ -7,9 +7,10 @@ import type { ProfessionDef } from './config';
 import { BAL } from './config';
 import { ActiveArea, NoiseSystem } from './ActiveArea';
 import { DAY_LENGTH_SEC } from '../../shared/constants';
+import { NEUTRAL_MODS, ZoneMods } from '../../shared/disaster';
 
 /** GameSim 이 쓰는 World 의 부분 (테스트용 가짜 월드도 이 모양이면 된다) */
-export type SimWorld = Pick<World, 'get' | 'gen' | 'regionIdAt' | 'placeName' | 'spawnPoint'>;
+export type SimWorld = Pick<World, 'get' | 'gen' | 'regionIdAt' | 'placeName' | 'spawnPoint'> & { set?: World['set'] };
 
 // 엔티티 ID 공간 (스냅샷·BoxRef 에서 전역 고유)
 export const ID_VEHICLE = 1_000_000;
@@ -49,7 +50,9 @@ export interface Character {
 
 export interface ContainerEnt { id: number; idx: number; x: number; y: number; btype: string; region: string | null; furn: number | null; kind: string; name: string; items: ItemStack[] | null; searched: boolean; ver: number;
   /** Phase 2.5: 지역 특산품 보장 컨테이너(지도 생성 시 지역마다 1개 지정). 첫 조사 때 특산품이 반드시 들어 있다 — 방 안에서 한 번만 생성·공유 */
-  specialty?: boolean }
+  specialty?: boolean;
+  /** Phase 3: 재난(붕괴·화재)으로 손상 — 첫 조사 시 내용물 감소 (특산품 보장은 유지) */
+  damaged?: boolean }
 export interface DropEnt { id: number; x: number; y: number; name: string; items: ItemStack[]; ver: number; expireAt: number }
 export interface TargetEnt { id: number; x: number; y: number; hp: number; maxHp: number; lastHit: number }
 export interface VehicleEnt {
@@ -66,6 +69,10 @@ export interface Environment {
   gripAt(x: number, y: number): number;
   /** 주유기 사용 가능 여부 (Phase 3 정전) */
   pumpsWork(): boolean;
+  /** Phase 3: (x,y)의 재난 구역 효과 (없으면 중립값) */
+  zone(x: number, y: number): ZoneMods;
+  /** Phase 3: 새로 조사하는 상자의 아이템 가중치 배율 (가뭄·식량 부족) */
+  lootMul(x: number, y: number, itemId: string): number;
 }
 
 export class SimCore {
@@ -80,7 +87,7 @@ export class SimCore {
   vehicles = new Map<number, VehicleEnt>();
   pumpStock = new Map<number, number>();
   events: { to: SimEvent['to']; msg: S2C }[] = [];
-  env: Environment = { ambientAt: () => BAL.survival.ambientDefault, gripAt: () => 1, pumpsWork: () => true };
+  env: Environment = { ambientAt: () => BAL.survival.ambientDefault, gripAt: () => 1, pumpsWork: () => true, zone: () => NEUTRAL_MODS as ZoneMods, lootMul: () => 1 };
   private uidSeq = 1;
   dropSeq = 0;
   containersOpened = 0;

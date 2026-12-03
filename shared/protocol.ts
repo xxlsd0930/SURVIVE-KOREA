@@ -1,4 +1,5 @@
-// 네트워크 프로토콜 (JSON over WebSocket) — Phase 1 + Phase 2.
+// 네트워크 프로토콜 (JSON over WebSocket) — Phase 1 + Phase 2 + Phase 3.
+import type { DisasterView, NewsItem } from './disaster';
 // 서버 권한 구조: 클라이언트는 "입력"과 "행동 의도"만 보내고, 위치·생존 상태·아이템·경험치·차량 상태는 서버가 결정한다.
 // 이후 Phase(재난/악명/보스)는 이 파일에 메시지를 추가하는 방식으로 확장한다.
 
@@ -180,7 +181,8 @@ export type C2S =
 // server -> client
 // =====================================================================
 
-export type FxKind = 'loot' | 'eat' | 'drink' | 'heal' | 'special' | 'horn' | 'crash' | 'hit' | 'levelup' | 'craft' | 'repair' | 'refuel' | 'death' | 'enter' | 'exit' | 'swing';
+export type FxKind = 'loot' | 'eat' | 'drink' | 'heal' | 'special' | 'horn' | 'crash' | 'hit' | 'levelup' | 'craft' | 'repair' | 'refuel' | 'death' | 'enter' | 'exit' | 'swing'
+  | 'lightning' | 'shot' | 'npcHit' | 'npcDie' | 'bite';
 
 export type S2C =
   | { t: 'welcome'; profile: Profile; resumeRoom: string | null }
@@ -214,6 +216,11 @@ export type S2C =
   | { t: 'msg'; kind: 'system' | 'chat' | 'alert' | 'toast'; text: string; from?: string; ch?: string }
   | { t: 'error'; msg: string; code?: string }
   | { t: 'sessionEnd'; reason: string }
+  /**
+   * Phase 3 재난 상태 (전국 요약, 바뀐 경우 최대 1Hz). list 는 진행 중 + 최근 종료 재난. cells 는 바뀐 재난에만 포함.
+   * al: 이 플레이어가 경보 대상인 재난 id (서버가 위치로 판정). flags: 전국 효과. news: 최근 뉴스(실제 사건 기반).
+   */
+  | { t: 'disasters'; time: number; list: DisasterView[]; al: number[]; flags: { blackout: boolean; comms: boolean; ash: boolean; famine: boolean }; news: NewsItem[]; risk?: Record<string, number> }
   /** tk: 방 서버 틱 실측(최근 60초) — hz, 처리시간 avg/p95/p99/max(ms), snap=스냅샷 간격 평균(ms). bo/bi: 이 연결 누적 송신/수신 바이트 */
   | { t: 'pong'; c: number; s: number; tk?: { hz: number; avg: number; p95: number; p99: number; max: number; snap: number }; bo?: number; bi?: number;
       /** Phase 3 서버 실측 (활성 청크·NPC·재난 처리 시간 등, GameSim.phase3Stats) */

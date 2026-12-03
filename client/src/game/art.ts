@@ -16,7 +16,7 @@ export const GROUND: Record<number, string> = {
   [T.MOUNTAIN]: '#5a5444', [T.ROCK]: '#6b665c', [T.ROAD]: '#3a3b3e', [T.HIGHWAY]: '#333438', [T.BRIDGE]: '#57595c', [T.TUNNEL]: '#1b1b1d',
   [T.FLOOR]: '#6b5a45', [T.WALL]: '#8a857c', [T.DOOR]: '#5a4836', [T.RUBBLE]: '#5d544a', [T.FLOOD]: '#2b5468', [T.BURNT]: '#26211d',
   [T.FIRE]: '#c2561e', [T.CRACK]: '#080808', [T.CONCRETE]: '#55575a', [T.PIER]: '#6a573f', [T.RUNWAY]: '#3c3d40', [T.FENCE]: '#4d5242',
-  [T.STEEP]: '#45403b', [T.ALLEY]: '#47464a', [T.LANE]: '#3a3b3e', [T.CONTROL]: '#3a4a47', [T.BARRICADE]: '#55575a',
+  [T.STEEP]: '#45403b', [T.ALLEY]: '#47464a', [T.LANE]: '#3a3b3e', [T.CONTROL]: '#3a4a47', [T.BARRICADE]: '#55575a', [T.SHALLOW]: '#3d6274', [T.CARWRECK]: '#3a3b3e',
   // 가구 밑바닥은 실내 바닥, 주유기 밑은 콘크리트, 차량 잔해 밑은 도로
   [T.F_SHELF]: '#6b5a45', [T.F_FRIDGE]: '#6b5a45', [T.F_COUNTER]: '#6b5a45', [T.F_BED]: '#6b5a45', [T.F_SOFA]: '#6b5a45', [T.F_TABLE]: '#6b5a45',
   [T.F_CABINET]: '#6b5a45', [T.F_LOCKER]: '#6b5a45', [T.F_WORKBENCH]: '#6b5a45', [T.F_STALL]: '#6b5a45', [T.F_PUMP]: '#55575a', [T.F_CRATE]: '#6b5a45', [T.F_DESK]: '#6b5a45',
@@ -52,7 +52,7 @@ function makeGround(tile: number, v: number): HTMLCanvasElement {
       case T.FOREST: if (r() < 0.12) f = 0.7; break;
       case T.FARM: f *= ((Math.floor(wx) & 3) < 2) ? 1.08 : 0.86; break;
       case T.MOUNTAIN: case T.ROCK: if (r() < 0.12) f = 1.25; else if (r() < 0.08) f = 0.7; break;
-      case T.WATER: case T.DEEP: case T.FLOOD: f = 0.95 + 0.1 * Math.sin((wx + v) * 0.9); break;
+      case T.WATER: case T.DEEP: case T.FLOOD: case T.SHALLOW: f = 0.95 + 0.1 * Math.sin((wx + v) * 0.9); break;
       case T.ROAD: case T.HIGHWAY: case T.ALLEY: case T.STEEP: case T.RUNWAY: if (r() < 0.04) f = 1.25; else if (r() < 0.03) f = 0.7; break;
       case T.CONCRETE: if (((x + 2 * y) % 16 === 0) || ((x - 2 * y + 64) % 16 === 0)) f = 0.82; break;
       case T.FLOOR: if (((x + 2 * y) % 8 === 0)) f = 0.8; break;

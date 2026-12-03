@@ -604,12 +604,12 @@ export class Engine {
       const gx = (lx - ly) * HW + Engine.CH_OX - HW, gy = (lx + ly) * HH;
       let gt = t;
       if (t === T.WALL) gt = T.FLOOR; else if (t === T.ROCK) gt = T.MOUNTAIN; else if (t === T.FENCE || t === T.BARRICADE || t === T.F_PUMP) gt = T.CONCRETE;
-      else if (t === T.DOOR) gt = T.FLOOR; else if (isFurniture(t)) gt = T.FLOOR; else if (t === T.WRECK) gt = T.ROAD;
+      else if (t === T.DOOR) gt = T.FLOOR; else if (isFurniture(t)) gt = T.FLOOR; else if (t === T.WRECK || t === T.CARWRECK) gt = T.ROAD;
       g.drawImage(groundSprite(gt, h), gx, gy);
       if (t === T.DOOR) { g.fillStyle = 'rgba(40,28,18,.6)'; diamond(g, gx, gy, 0.6); }
-      const rt = t === T.WRECK ? T.ROAD : t;
+      const rt = t === T.WRECK || t === T.CARWRECK ? T.ROAD : t;
       if (isRoadLike(rt)) {
-        const edge = (nt: number) => nt >= 0 && !isRoadLike(nt) && nt !== T.WRECK;
+        const edge = (nt: number) => nt >= 0 && !isRoadLike(nt) && nt !== T.WRECK && nt !== T.CARWRECK;
         g.strokeStyle = rt === T.HIGHWAY || rt === T.BRIDGE ? 'rgba(220,215,190,.55)' : 'rgba(190,190,180,.35)';
         g.lineWidth = 1;
         g.beginPath();
@@ -717,7 +717,7 @@ export class Engine {
       const x = bx + lx, y = by + ly;
       const tile = cd.t[ly * CHUNK + lx];
       const h = hash2(x, y);
-      if (tile === T.WATER || tile === T.DEEP || tile === T.FLOOD) { if ((h % 9) === 0) out.push(mk(SK.WATER, x, y, null, 0, 0, h)); continue; }
+      if (tile === T.WATER || tile === T.DEEP || tile === T.FLOOD || tile === T.SHALLOW) { if ((h % 9) === 0) out.push(mk(SK.WATER, x, y, null, 0, 0, h)); continue; }
       if (tile === T.WALL) {
         const it = mk(SK.WALL, x, y, null, 0, 0, h);
         it.bi = this.buildingAt(x, y);
@@ -725,6 +725,9 @@ export class Engine {
         out.push(it);
       } else if (isFurniture(tile)) {
         out.push(mk(SK.FURN, x, y, furnitureSprite(tile, h), -HW, -FURN_H, h, -0.2));
+      } else if (tile === T.CARWRECK) {
+        // Phase 3 교통망 마비 사고 차량 (동적 타일 — 잔해 오브젝트 목록에 없으므로 항상 타일 스프라이트)
+        const spr = wreckSprite(h); out.push(mk(SK.WRECK_TILE, x, y, spr, -spr.width / 2, -(spr.height - TH), h, 0, 0.5));
       } else if (tile === T.WRECK) {
         if (!hasWreckObjs) { const spr = wreckSprite(h); out.push(mk(SK.WRECK_TILE, x, y, spr, -spr.width / 2, -(spr.height - TH), h, 0, 0.5)); }
       } else if (tile === T.ROCK) {
@@ -1187,12 +1190,12 @@ const OV_CLASS = { SEA: 0, SHALLOW: 1, RIVER: 2, GREEN: 3, FOREST: 4, MOUNT: 5, 
 const OV_COLOR = ['#0b1e2b', '#174055', '#2e6f9a', '#3d5232', '#2a4126', '#5e5a4a', '#7d786c', '#6b6638', '#a39a70', '#6f7275', '#a7a397', '#8f8c84', '#b89a52', '#55554e'];
 function ovClass(t: number): number {
   switch (t) {
-    case T.DEEP: return OV_CLASS.SEA; case T.WATER: return OV_CLASS.SHALLOW; case T.FLOOD: return OV_CLASS.RIVER;
+    case T.DEEP: return OV_CLASS.SEA; case T.WATER: return OV_CLASS.SHALLOW; case T.FLOOD: case T.SHALLOW: return OV_CLASS.RIVER;
     case T.GRASS: case T.BURNT: return OV_CLASS.GREEN; case T.FOREST: return OV_CLASS.FOREST; case T.MOUNTAIN: return OV_CLASS.MOUNT; case T.ROCK: return OV_CLASS.ROCK;
     case T.FARM: return OV_CLASS.FARM; case T.SAND: return OV_CLASS.SAND;
     case T.CONCRETE: case T.RUNWAY: case T.PIER: case T.CONTROL: case T.FENCE: case T.BARRICADE: return OV_CLASS.URBAN;
     case T.FLOOR: case T.WALL: case T.DOOR: return OV_CLASS.BUILD;
-    case T.ROAD: case T.ALLEY: case T.STEEP: case T.LANE: case T.WRECK: return OV_CLASS.ROAD;
+    case T.ROAD: case T.ALLEY: case T.STEEP: case T.LANE: case T.WRECK: case T.CARWRECK: return OV_CLASS.ROAD;
     case T.HIGHWAY: case T.BRIDGE: case T.TUNNEL: return OV_CLASS.HWY;
     default: return isFurniture(t) ? OV_CLASS.BUILD : OV_CLASS.OTHER;
   }

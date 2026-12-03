@@ -108,6 +108,13 @@ class Net {
       case 'map':
         setState({ mapPlayers: m.players, regionCounts: m.regionCounts });
         break;
+      case 'disasters': {
+        const prev = getState().disasters;
+        const old = new Map((prev?.list ?? []).map(d => [d.id, d]));
+        const list = m.list.map(d => (d.cells || !old.get(d.id)?.cells ? d : { ...d, cells: old.get(d.id)!.cells }));
+        setState({ disasters: { time: m.time, recvAt: performance.now(), list, al: m.al, flags: m.flags, news: m.news } });
+        break;
+      }
       case 'sessionEnd':
         setState({ sessionEndReason: m.reason, screen: 'ended' });
         break;

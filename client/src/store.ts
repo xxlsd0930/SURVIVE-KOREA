@@ -1,4 +1,5 @@
 // 아주 작은 전역 상태 저장소 (React useSyncExternalStore 로 구독)
+import type { DisasterView, NewsItem } from '../../shared/disaster';
 import { useSyncExternalStore, useRef } from 'react';
 import type { Profile, RoomInfo, LobbyPlayer, MapPlayer, SelfState, BoxView, Stats, DeathInfo } from '../../shared/protocol';
 
@@ -22,6 +23,8 @@ export interface AppState {
   spawned: boolean;
   regionCounts: Record<string, number>;
   mapPlayers: MapPlayer[];
+  /** Phase 3 재난 상태 (서버 'disasters' 메시지, cells 는 바뀐 재난에만 와서 이전 값을 유지) */
+  disasters: { time: number; recvAt: number; list: DisasterView[]; al: number[]; flags: { blackout: boolean; comms: boolean; ash: boolean; famine: boolean }; news: NewsItem[] } | null;
   chat: ChatLine[];
   toast: { text: string; at: number } | null;
   error: string | null;
@@ -52,7 +55,7 @@ export interface AppState {
 
 let state: AppState = {
   screen: 'menu', conn: 'connecting', ping: 0, profile: null, resumeRoom: null, rooms: [], room: null, you: -1,
-  lobbyPlayers: [], countdown: null, genProgress: null, inGame: false, spawned: false, regionCounts: {}, mapPlayers: [],
+  lobbyPlayers: [], countdown: null, genProgress: null, inGame: false, spawned: false, regionCounts: {}, mapPlayers: [], disasters: null,
   chat: [], toast: null, error: null, sessionEndReason: null,
   hud: { place: '', x: 0, y: 0, sessLeft: 0, time: 0, day: 0.5, protect: 0, players: 0 },
   showMap: false, showDebug: false, chatOpen: false, menuOpen: false,

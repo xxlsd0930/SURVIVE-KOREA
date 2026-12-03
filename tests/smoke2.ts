@@ -374,6 +374,30 @@ async function phase2(url: string) {
   const sNew = await P2.waitSelf(s => s.alive && s.prof === 'courier', 5000, 'respawned self');
   const lvSum = Object.values(sNew.skills).reduce((a, v) => a + v.lv, 0);
   check('P2 재출생(다른 지역·직업) + 숙련도 초기화', sNew.alive && lvSum <= 7 + 2, `대기 ${(waitMs / 1000).toFixed(1)}s, 숙련도 합 ${lvSum}, 위치 ${P2.me?.region}`);
+  // ---- Phase 3 재난 (강제 발생 debug 훅 — forced=true 로 표시) ----
+  {
+    // 실제 클라이언트처럼 주변 청크를 먼저 받아 둔다 (재전송은 이미 받은 청크에만 간다)
+    const chPre = Q.stats.chunksReceived;
+    Q.requestChunksAround(3); // 7x7=49개 (요청당 최대 64개)
+    for (let i = 0; i < 30 && Q.stats.chunksReceived < chPre + 40; i++) await sleep(100);
+    const ch0 = Q.stats.chunksReceived;
+    const fd = await Q.debug('disaster', { id: 'sinkhole', here: true, mag: 3, warn: 1, dur: 20 });
+    check('P3 [hook] 강제 재난 생성', fd.ok === true, `#${fd.did} (${fd.x},${fd.y}) r=${fd.r}`);
+    const dm: any = await Q.waitFor(m => m.t === 'disasters' && m.list.some((d: any) => d.id === fd.did && d.phase !== 'warn'), 6000, 'disasters active');
+    const dv = dm.list.find((d: any) => d.id === fd.did);
+    check('P3 disasters 메시지(경보 대상·forced·안내문)', dm.al.includes(fd.did) && dv.forced === true && dv.alert.action.length > 0, `${dv.name} ${dv.phase} 차단 ${dv.stats.blocked}칸 al=${dm.al}`);
+    if (dv.stats.blocked > 0) { await sleep(600); check('P3 지형 변경 청크 재전송', Q.stats.chunksReceived > ch0, `사전 ${ch0 - chPre}개 받음 → 재전송 ${Q.stats.chunksReceived - ch0}개`); }
+    else check('P3 지형 변경 청크 재전송', false, '주변 도로 없음 — 균열 0칸');
+    const cm = await Q.debug('disaster', { id: 'comms', warn: 1, dur: 15 });
+    await Q.waitFor(m => m.t === 'disasters' && m.flags.comms === true, 6000, 'comms flag');
+    Q.send({ t: 'chat', ch: 'all', text: '테스트' });
+    const ce: any = await Q.waitFor(m => m.t === 'error', 3000, 'comms chat refused');
+    const mp: any = await P2.waitFor(m => m.t === 'map', 3000, 'map under comms');
+    check('P3 통신망 마비: 전체 채팅 거부·지도 타인 위치 숨김', /통신망/.test(ce.msg) && mp.players.length === 1 && mp.players[0].me === true, `${ce.msg} / 지도 ${mp.players.length}명`);
+    const ed = await Q.debug('endDisaster', {});
+    const dm2: any = await Q.waitFor(m => m.t === 'disasters' && m.flags.comms === false && m.list.every((d: any) => d.phase === 'ended'), 6000, 'ended');
+    check('P3 [hook] 재난 종료 → 전국 효과 해제', ed.ok && dm2.news.some((n: any) => /종료/.test(n.text)), `종료 ${ed.ended}건, cm#${cm.did}`);
+  }
   // ---- 스냅샷 크기 (Phase 2: 컨테이너·차량 포함) ----
   const sb = summarize(Q.stats.snapBytes);
   check('P2 스냅샷 크기 측정(Q, 도심)', sb.n > 0, `평균 ${sb.avg}B p95 ${sb.p95}B 최대 ${sb.max}B (n=${sb.n})`);

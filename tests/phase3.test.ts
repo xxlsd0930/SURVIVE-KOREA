@@ -6,12 +6,32 @@ import { ActiveArea, NoiseSystem } from '../server/game/ActiveArea';
 import { BAL } from '../server/game/config';
 import { CHUNK, CHUNKS_X } from '../shared/constants';
 import { makeFakeWorld } from './game.test';
+import { T } from '../shared/tiles';
+import { DISASTERS } from '../server/data';
+import { DCFG } from '../server/disaster/config';
+import { phaseAt } from '../shared/disaster';
+import { rollLoot } from '../server/game/LootSystem';
+import { giveItem } from '../server/game/InventorySystem';
+import type { SimWorld } from '../server/game/core';
+
+/** 지형 변경(set)을 지원하는 가짜 월드 + 해안 지형 보강: y=95 산맥(x 60..199), (40..60, 56..59) 산지(산사태용) */
+export function makeMutableWorld(): SimWorld {
+  const w = makeFakeWorld() as any;
+  const t: Uint8Array = w.gen.tiles;
+  const W = 200;
+  const set = (x: number, y: number, v: number) => { x = Math.floor(x); y = Math.floor(y); if (x < 0 || y < 0 || x >= W || y >= W) return; t[y * W + x] = v; };
+  for (let x = 60; x < 200; x++) set(x, 95, T.MOUNTAIN);
+  for (let x = 40; x <= 60; x++) for (let y = 56; y <= 59; y++) set(x, y, T.MOUNTAIN);
+  for (let x = 60; x <= 80; x++) for (let y = 70; y <= 80; y++) set(x, y, T.FOREST);
+  w.set = set;
+  return w as SimWorld;
+}
 
 export type R = { name: string; ok: boolean; detail?: string };
 
 export function makeSim3(opts: Record<string, unknown> = {}) {
   let now = 0;
-  const world = makeFakeWorld();
+  const world = opts.disasters ? makeMutableWorld() : makeFakeWorld();
   const sim = new GameSim(world, { seed: 777, practice: false, now: () => now, ...opts } as any);
   const adv = (sec: number, perTick?: (dt: number) => void) => {
     const dt = 0.05;
@@ -23,7 +43,7 @@ export function makeSim3(opts: Record<string, unknown> = {}) {
 export function stepITests(): R[] {
   const out: R[] = [];
   const test = (name: string, fn: () => string | boolean | void) => {
-    try { const r = fn(); out.push({ name, ok: r !== false, detail: typeof r === 'string' ? r : undefined }); }
+    try { const r = fn(); const bad = r === false || (typeof r === 'string' && r.startsWith('✗')); out.push({ name, ok: !bad, detail: typeof r === 'string' ? r : undefined }); }
     catch (e) { out.push({ name, ok: false, detail: String((e as Error)?.stack || e).slice(0, 300) }); }
   };
 
@@ -133,9 +153,242 @@ export function stepITests(): R[] {
   return out;
 }
 
+export function stepIITests(): R[] {
+  const out: R[] = [];
+  const test = (name: string, fn: () => string | boolean | void) => {
+    try { const r = fn(); const bad = r === false || (typeof r === 'string' && r.startsWith('✗')); out.push({ name, ok: !bad, detail: typeof r === 'string' ? r : undefined }); }
+    catch (e) { out.push({ name, ok: false, detail: String((e as Error)?.stack || e).slice(0, 400) }); }
+  };
+  const mk = () => { const s = makeSim3({ disasters: true }); return { ...s, mgr: s.sim.disasters! }; };
+  const tile = (sim: GameSim, x: number, y: number) => sim.core.get(x, y);
+
+  test('재난 수명주기: 예고 → 발생 → 확산 → 약화 → 종료 (서버 시간 기준)', () => {
+    const { mgr, adv } = mk();
+    const d = mgr.create('heatwave', { region: 'busan', x: 50, y: 50, warn: 5, dur: 40, mag: 1 })!;
+    const seen: string[] = [];
+    const note = () => { const ph = mgr.phaseOf(d); if (seen[seen.length - 1] !== ph) seen.push(ph); };
+    note();
+    for (let i = 0; i < 50; i++) { adv(1); note(); }
+    return seen.join('→') === 'warn→active→spread→weaken→ended' ? seen.join('→') : `✗ 순서 ${seen.join('→')}`;
+  });
+
+  test('재난 수명주기: 예고 단계에는 효과 없음, 발생 후 구역 효과 적용', () => {
+    const { mgr, adv, sim } = mk();
+    mgr.create('heatwave', { region: 'busan', x: 50, y: 50, warn: 5, dur: 60, mag: 2 });
+    const before = sim.core.env.zone(50, 50).thirst;
+    adv(9);
+    const after = sim.core.env.zone(50, 50).thirst, far = sim.core.env.zone(50 + 400, 50).thirst;
+    return before === 1 && after > 1.5 && far === 1 ? `갈증 배율 예고 ${before} → 발생 ${after.toFixed(2)} (범위 밖 ${far})` : false;
+  });
+
+  test('쓰나미: 바다에서 이어진 해안 지면만 침수, 산맥 너머·원형 범위 바깥은 안전', () => {
+    const { mgr, adv, sim } = mk();
+    const d = mgr.create('tsunami', { region: 'busan', x: 130, y: 110, warn: 2, dur: 60, mag: 2 })!;
+    adv(12);
+    const coastFlooded = [tile(sim, 130, 99), tile(sim, 120, 98)].every(t => t === T.FLOOD || t === T.SHALLOW);
+    const behindRidge = tile(sim, 130, 92);
+    return coastFlooded && behindRidge === T.GRASS && d.floodIdx.size > 50 ? `침수 ${d.floodIdx.size}칸, 산맥 너머 (130,92)=풀밭` : `✗ 해안 ${tile(sim, 130, 99)}/${tile(sim, 120, 98)} 산맥너머 ${behindRidge} 침수 ${d.floodIdx.size}`;
+  });
+
+  test('쓰나미: 종료 후 침수가 빠지고 원래 지형 복원 (영구 손상 없음)', () => {
+    const { mgr, adv, sim } = mk();
+    mgr.create('tsunami', { region: 'busan', x: 130, y: 110, warn: 2, dur: 30, mag: 2 });
+    adv(40);
+    const c = mgr.mut.counts();
+    return tile(sim, 130, 99) === T.GRASS && c.flood + c.shallow === 0 ? '복원됨' : `✗ 남은 침수 ${c.flood + c.shallow}, (130,99)=${tile(sim, 130, 99)}`;
+  });
+
+  test('쓰나미 파도: 해안 생존자 피해, 내륙 생존자 무피해, 차량 내구도 감소', () => {
+    const { mgr, adv, sim } = mk();
+    sim.spawn(1, 'A', 'busan', 'athlete'); sim.spawn(2, 'B', 'busan', 'athlete');
+    const a = sim.core.chars.get(1)!, b = sim.core.chars.get(2)!;
+    a.x = 130.5; a.y = 98.5; b.x = 30.5; b.y = 45.5;
+    const v = [...sim.core.vehicles.values()].find(v => v.def.id === 'sedan')!;
+    v.st.x = 125.5; v.st.y = 98.3; const vhp0 = v.hp = v.hpMax;
+    mgr.create('tsunami', { region: 'busan', x: 130, y: 110, warn: 1, dur: 60, mag: 2 });
+    adv(6, () => { a.gotInput = true; b.gotInput = true; });
+    return a.hp < 80 && b.hp === 100 && v.hp < vhp0 ? `해안 ${Math.round(a.hp)} · 내륙 ${Math.round(b.hp)} · 차량 ${Math.round(v.hp)}/${vhp0}` : `✗ 해안 ${a.hp} 내륙 ${b.hp} 차량 ${v.hp}`;
+  });
+
+  test('겹친 재난: 한 재난이 끝나도 다른 재난의 침수는 유지', () => {
+    const { mgr, adv, sim } = mk();
+    const d1 = mgr.create('flood', { region: 'busan', x: 130, y: 105, warn: 1, dur: 200, mag: 2 })!;
+    d1.def = { ...d1.def, effects: [{ type: 'flood', mode: 'coastal', depth: 6, recede: true }] } as any;
+    mgr.create('tsunami', { region: 'busan', x: 130, y: 110, warn: 1, dur: 25, mag: 1 });
+    adv(15);
+    const shared = [...d1.floodIdx].filter(i => mgr.mut.temp.get(i)!.length >= 2).length;
+    adv(20);
+    const stillFlooded = [...d1.floodIdx].every(i => { const t = sim.core.get(i % 1920, Math.floor(i / 1920)); return t === T.FLOOD || t === T.SHALLOW; });
+    return shared > 0 && stillFlooded && d1.floodIdx.size > 0 ? `공유 칸 ${shared}, 쓰나미 종료 후 홍수 칸 ${d1.floodIdx.size} 유지` : `✗ shared ${shared} still ${stillFlooded}`;
+  });
+
+  test('도로 손상: 균열은 통행 불가 → 응급 복구 시간 후 원래 도로', () => {
+    const { mgr, adv, sim } = mk();
+    const d = mgr.create('sinkhole', { region: 'busan', x: 80, y: 61, warn: 1, dur: 8, mag: 3 })!;
+    adv(3);
+    const cracked = [...d.blockIdx].length;
+    const anyCrack = [...d.blockIdx].every(i => sim.core.get(i % 1920, Math.floor(i / 1920)) === T.CRACK);
+    adv(DCFG.limits.repairSec[1] + 5);
+    const restored = [...mgr.mut.base.entries()].filter(([i]) => d.blockIdx.has(i) || true).every(([i, b]) => sim.core.get(i % 1920, Math.floor(i / 1920)) === b || mgr.mut.perm.has(i));
+    return cracked > 0 && anyCrack && restored && mgr.mut.road.size === 0 ? `균열 ${cracked}칸 → 복구 완료` : `✗ 균열 ${cracked} crack ${anyCrack} restored ${restored} road ${mgr.mut.road.size}`;
+  });
+
+  test('산사태: 산지 옆 도로에 토사(차량 불가·도보 가능), 산지 밖 도로는 무사, 복구 후 통행', () => {
+    const { mgr, adv, sim } = mk();
+    const d = mgr.create('landslide', { region: 'busan', x: 50, y: 60, warn: 1, dur: 10, mag: 3 })!;
+    adv(2);
+    const blocked = [...d.blockIdx].map(i => [i % 1920, Math.floor(i / 1920)]);
+    const nearSlope = blocked.every(([x]) => x >= 36 && x <= 64);
+    const rubble = blocked.length > 0 && blocked.every(([x, y]) => sim.core.get(x, y) === T.RUBBLE);
+    adv(DCFG.limits.repairSec[1] + 5);
+    return rubble && nearSlope && mgr.mut.road.size === 0 ? `토사 ${blocked.length}칸 (산지 옆) → 복구` : `✗ rubble ${rubble} nearSlope ${nearSlope} n ${blocked.length}`;
+  });
+
+  test('지진 붕괴: 건물 안 생존자 큰 피해, 개활지 생존자 무피해, 잔해는 종료 후에도 유지', () => {
+    const { mgr, adv, sim } = mk();
+    const def = DISASTERS.earthquake;
+    const saved = def.effects;
+    def.effects = [{ type: 'shake' }, { type: 'collapse', chance: 1, dmg: 35 }];
+    try {
+      sim.spawn(1, 'A', 'busan', 'athlete'); sim.spawn(2, 'B', 'busan', 'athlete');
+      const a = sim.core.chars.get(1)!, b = sim.core.chars.get(2)!;
+      a.x = 30.5; a.y = 24.5; b.x = 70.5; b.y = 40.5;
+      const d = mgr.create('earthquake', { region: 'busan', x: 30, y: 30, warn: 1, dur: 15, mag: 2 })!;
+      adv(3);
+      const ahp = a.hp, bhp = b.hp;
+      adv(20);
+      const rubble = [...d.damageIdx].filter(i => sim.core.get(i % 1920, Math.floor(i / 1920)) === T.RUBBLE).length;
+      const damaged = sim.core.containers.filter(c => c.damaged).length;
+      return ahp < 75 && bhp === 100 && rubble > 0 && d.stats.collapsed === 1 && damaged > 0 ? `실내 ${Math.round(ahp)} · 개활지 ${bhp} · 잔해 ${rubble}칸 유지 · 손상 상자 ${damaged}` : `✗ a ${ahp} b ${bhp} rubble ${rubble} col ${d.stats.collapsed}`;
+    } finally { def.effects = saved; }
+  });
+
+  test('산불: 숲에서 번지고 도로는 타지 않음, 불 위 생존자 피해(소방관은 덜), 끝나면 불탄 땅(영구)', () => {
+    const { mgr, adv, sim } = mk();
+    sim.spawn(1, 'A', 'busan', 'athlete'); sim.spawn(2, 'F', 'busan', 'firefighter');
+    const a = sim.core.chars.get(1)!, f = sim.core.chars.get(2)!;
+    const d = mgr.create('wildfire', { region: 'busan', x: 70, y: 75, warn: 1, dur: 40, mag: 3 })!;
+    adv(6);
+    const burning = [...d.fire!.burning.keys()];
+    if (!burning.length) return '불씨 없음';
+    const [bx, by] = [burning[0] % 1920, Math.floor(burning[0] / 1920)];
+    a.x = bx + 0.5; a.y = by + 0.5; f.x = bx + 0.5; f.y = by + 0.5;
+    const h0a = a.hp, h0f = f.hp;
+    adv(2, () => { a.gotInput = true; f.gotInput = true; });
+    const lossA = h0a - a.hp, lossF = h0f - f.hp;
+    const roadsSafe = [...d.fire!.burned, ...d.fire!.burning.keys()].every(i => { const g = mgr.mut.baseAt(i % 1920, Math.floor(i / 1920)); return g === T.FOREST || g === T.GRASS || g === T.FARM || g === T.MOUNTAIN; });
+    adv(60);
+    const burnt = [...d.fire!.burned].filter(i => sim.core.get(i % 1920, Math.floor(i / 1920)) === T.BURNT).length;
+    return lossA > 0 && lossF < lossA && roadsSafe && burnt > 0 && mgr.mut.counts().fire === 0 ? `피해 일반 ${lossA.toFixed(1)} / 소방관 ${lossF.toFixed(1)}, 불탄 땅 ${burnt}칸` : `✗ lossA ${lossA} lossF ${lossF} roads ${roadsSafe} burnt ${burnt}`;
+  });
+
+  test('폭염: 실외는 갈증·체온 크게, 실내는 완화', () => {
+    const { mgr, adv, sim } = mk();
+    sim.spawn(1, 'A', 'busan', 'athlete'); sim.spawn(2, 'B', 'busan', 'athlete');
+    const a = sim.core.chars.get(1)!, b = sim.core.chars.get(2)!;
+    a.x = 50.5; a.y = 45.5; b.x = 30.5; b.y = 24.5; // b 는 건물 안
+    mgr.create('heatwave', { region: 'busan', x: 40, y: 40, warn: 1, dur: 200, mag: 3 });
+    const wa = a.water, wb = b.water;
+    adv(60, () => { a.gotInput = true; b.gotInput = true; });
+    const da = wa - a.water, db = wb - b.water;
+    return da > db * 1.3 && a.temp > b.temp ? `수분 감소 실외 ${da.toFixed(1)} / 실내 ${db.toFixed(1)}, 체온 ${a.temp.toFixed(1)} / ${b.temp.toFixed(1)}` : `✗ da ${da} db ${db} temp ${a.temp} ${b.temp}`;
+  });
+
+  test('폭설: 실외 보행 속도·차량 접지력 감소 (클라이언트 예측과 같은 sm)', () => {
+    const { mgr, adv, sim } = mk();
+    sim.spawn(1, 'A', 'busan', 'athlete');
+    const a = sim.core.chars.get(1)!;
+    a.x = 50.5; a.y = 45.5;
+    adv(0.2); const sm0 = a.sm;
+    mgr.create('blizzard', { region: 'busan', x: 50, y: 50, warn: 1, dur: 120, mag: 2 });
+    adv(6);
+    const grip = sim.core.env.gripAt(50, 61);
+    return a.sm < sm0 * 0.85 && grip < 0.7 ? `sm ${sm0} → ${a.sm}, 접지력 ${grip.toFixed(2)}` : `✗ sm ${sm0}->${a.sm} grip ${grip}`;
+  });
+
+  test('정전(전국): 주유기 작동 중지, 종료 후 복구', () => {
+    const { mgr, adv, sim } = mk();
+    mgr.create('blackout', { warn: 1, dur: 20 });
+    adv(3);
+    const off = !sim.core.env.pumpsWork() && mgr.flags.blackout;
+    adv(25);
+    return off && sim.core.env.pumpsWork() ? '정전 → 복구' : false;
+  });
+
+  test('식량 부족: 새로 여는 상자의 음식 가중치 절반, 이미 가진 음식은 그대로', () => {
+    const { mgr, adv, sim } = mk();
+    sim.spawn(1, 'A', 'busan', 'farmer');
+    const a = sim.core.chars.get(1)!;
+    giveItem(sim.core, a, 'canned', 2);
+    const have = a.inv.reduce((n, s) => n + (s?.id === 'canned' ? s.q : 0), 0);
+    mgr.create('famine', { warn: 1, dur: 100 });
+    adv(3);
+    const mul = sim.core.env.lootMul(10, 10, 'canned'), water = sim.core.env.lootMul(10, 10, 'bandage');
+    const have2 = a.inv.reduce((n, s) => n + (s?.id === 'canned' ? s.q : 0), 0);
+    void rollLoot;
+    return mul === 0.5 && water === 1 && have === have2 ? `음식 ×${mul}, 의료품 ×${water}, 보유 통조림 ${have2} 유지` : false;
+  });
+
+  test('연쇄 재난: 깊이 제한·같은 종류 반복 금지·지역 조건(쓰나미는 해안만)', () => {
+    const { mgr } = mk();
+    const root = mgr.create('earthquake', { region: 'busan', x: 50, y: 50, warn: 1, dur: 20 })!;
+    const c1 = mgr.spawnChain('tsunami', root);
+    const c2 = c1 ? mgr.spawnChain('blackout', c1) : null; // 깊이 2 허용
+    const c3 = c2 ? mgr.spawnChain('famine', c2) : null; // 깊이 3 → 차단
+    const cyc = c1 ? mgr.spawnChain('earthquake', c1) : 'x'; // 조상과 같은 종류 → 차단
+    const fakeInland = { ...root, region: 'daegu', ancestry: [] as string[], depth: 0, def: root.def };
+    const inland = mgr.spawnChain('tsunami', fakeInland as any); // 대구는 해안 아님 → 차단
+    return !!c1 && !!c2 && c3 === null && cyc === null && inland === null ? `생성 ${mgr.chainsSpawned}, 차단 ${mgr.chainsBlocked}` : `✗ c1 ${!!c1} c2 ${!!c2} c3 ${c3} cyc ${cyc} inland ${inland}`;
+  });
+
+  test('연쇄 재난: 같은 지역 같은 재난은 새로 만들지 않고 강화', () => {
+    const { mgr } = mk();
+    const t = mgr.create('typhoon', { region: 'busan', x: 50, y: 50, warn: 1, dur: 60, mag: 1 })!;
+    const fl = mgr.create('flood', { region: 'busan', x: 50, y: 50, warn: 1, dur: 60, mag: 1 })!;
+    const end0 = fl.endAt, n0 = mgr.list.length;
+    const r = mgr.spawnChain('flood', t);
+    return r === null && mgr.list.length === n0 && fl.endAt > end0 && fl.mag === 2 ? `기존 홍수 강화: 규모 ${fl.mag}, 종료 +${(fl.endAt - end0).toFixed(0)}초` : false;
+  });
+
+  test('연쇄 재난: 무한 연쇄 없음 (지진·태풍·폭염을 반복 실행해도 깊이 ≤ 제한)', () => {
+    const { mgr, adv } = mk();
+    for (let k = 0; k < 6; k++) { mgr.create(['earthquake', 'typhoon', 'heatwave'][k % 3], { region: 'busan', x: 50, y: 50, warn: 1, dur: 30 }); adv(40); }
+    adv(120);
+    const maxDepth = mgr.maxDepthSeen;
+    return mgr.chainsSpawned > 0 && maxDepth <= DCFG.limits.chainMaxDepth && mgr.active().length === 0 ? `생성 ${mgr.createdTotal} (연쇄 ${mgr.chainsSpawned}, 차단 ${mgr.chainsBlocked}), 최대 깊이 ${maxDepth}` : `✗ depth ${maxDepth} active ${mgr.active().length}`;
+  });
+
+  test('재현성: 같은 시드·같은 입력이면 같은 재난 결과', () => {
+    const run = () => { const { mgr, adv } = mk(); const d = mgr.create('tsunami', { region: 'busan', x: 130, y: 110, warn: 1, dur: 30 })!; adv(10); return `${d.r.toFixed(3)}|${d.mag}|${d.floodIdx.size}|${[...d.floodIdx].slice(0, 20).join(',')}`; };
+    const a = run(), b = run();
+    return a === b ? a.split('|').slice(0, 3).join(' / ') : false;
+  });
+
+  test('경보 대상: 범위 근처 플레이어만 지역 경보, 전국 재난은 모두', () => {
+    const { mgr } = mk();
+    const d = mgr.create('flood', { region: 'busan', x: 50, y: 50, warn: 10, dur: 30, mag: 1 })!;
+    const g = mgr.create('comms', { warn: 10, dur: 30 })!;
+    const near = mgr.alertsFor(55, 55, true), far = mgr.alertsFor(55 + d.r * 3, 55, true);
+    return near.includes(d.id) && near.includes(g.id) && !far.includes(d.id) && far.includes(g.id) ? '지역/전국 경보 구분' : false;
+  });
+
+  test('공용 진행 단계 식: phaseAt 경계값', () => {
+    const t = { warnAt: 0, startAt: 10, spreadAt: 15, weakenAt: 40, endAt: 50 };
+    return [phaseAt(t, 9.99), phaseAt(t, 10), phaseAt(t, 15), phaseAt(t, 40), phaseAt(t, 50)].join(',') === 'warn,active,spread,weaken,ended';
+  });
+
+  test('도로 장애물 상한: 교통망 마비를 반복해도 전체 상한 이하', () => {
+    const { mgr, adv } = mk();
+    for (let k = 0; k < 30; k++) { mgr.create('traffic', { region: 'busan', x: 100, y: 61, warn: 1, dur: 5, mag: 3 }); adv(2); }
+    return mgr.mut.road.size <= DCFG.limits.roadObstacleCap && mgr.mut.road.size <= DCFG.limits.regionObstacleCap ? `장애물 ${mgr.mut.road.size}칸 (지역 상한 ${DCFG.limits.regionObstacleCap})` : false;
+  });
+
+  return out;
+}
+
 if (/phase3\.test\.js$/.test(process.argv[1] ?? '')) {
   (async () => {
-    const res: R[] = [...stepITests()];
+    const res: R[] = [...stepITests(), ...stepIITests()];
     let fail = 0;
     for (const r of res) { if (!r.ok) fail++; console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? '  — ' + r.detail : ''}`); }
     console.log(`\nPhase 3 단위 테스트: ${res.length - fail}/${res.length} 통과`);

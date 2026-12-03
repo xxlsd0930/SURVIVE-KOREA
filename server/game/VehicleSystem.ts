@@ -65,6 +65,9 @@ function driverOf(core: SimCore, v: VehicleEnt): Character | null {
 export function vehicleSpeedMul(core: SimCore, v: VehicleEnt, d: Character | null): number {
   let m = v.hp / v.hpMax < 0.25 ? V.lowHpSpeedMul : 1;
   if (d) m *= (d.prof.bonus.vehicleSpeedMul ?? 1) * (1 + lvBonus(d, 'driving') * E.drivingSpeedPerLv);
+  // Phase 3: 폭설 등 재난 구역 차량 속도 (선박은 태풍 접지력만 받음)
+  const z = core.env.zone(v.st.x, v.st.y);
+  if (z.vehicleSpeed !== 1 && v.def.mode !== 'boat') m *= z.vehicleSpeed;
   return m;
 }
 

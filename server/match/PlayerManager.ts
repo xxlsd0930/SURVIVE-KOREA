@@ -33,6 +33,8 @@ export class Player {
   hasChar = false; // GameSim 에 캐릭터 존재 (사망 대기 포함)
   alive = false;
   lastSelfAt = 0;
+  // ---- Phase 3 재난 동기화 (새 연결이면 Room.attach 가 초기화) ----
+  dVer = -1; dAl = ''; dCver = new Map<number, number>();
 
   constructor(public id: number, public guestId: string, public name: string) {}
 

@@ -46,6 +46,7 @@ export class World {
           const gen = m.gen as MapGen;
           gen.tiles = new Uint8Array(m.tiles);
           gen.coastDist = new Uint8Array(m.coast);
+          if (m.elev) gen.elev = new Uint8Array(m.elev);
           resolve(new World(gen));
           w.terminate();
         } else if (m.type === 'error') { done = true; reject(new Error(m.msg)); w.terminate(); }

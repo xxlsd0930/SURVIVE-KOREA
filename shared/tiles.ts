@@ -11,6 +11,9 @@ export const T = {
   F_CABINET: 35, F_LOCKER: 36, F_WORKBENCH: 37, F_STALL: 38, F_PUMP: 39, F_CRATE: 40, F_DESK: 41,
   // ---- Phase 2: 버려진 차량 잔해 (차량 통행 불가, 도보는 느리게 통과) ----
   WRECK: 42,
+  // ---- Phase 3: 재난 동적 타일 ----
+  SHALLOW: 43, // 얕은 침수 (차량 감속 통행 가능)
+  CARWRECK: 44, // 사고 차량 잔해 (교통망 마비 재난 — 지도 생성 잔해 WRECK 과 구분해 타일 자체로 그린다)
 } as const;
 export type TileId = number;
 
@@ -88,6 +91,8 @@ TILES[T.F_PUMP] = t('주유기', { walk: false, drive: false }, '#a33b2b');
 TILES[T.F_CRATE] = furn('장비 상자', '#5b5a3a');
 TILES[T.F_DESK] = furn('책상', '#5e4c3c');
 TILES[T.WRECK] = t('버려진 차량', { walkMul: 0.6, drive: false, flammable: true }, '#3b2f2a');
+TILES[T.SHALLOW] = t('얕은 침수', { walkMul: 0.7, driveMul: 0.4, offroad: 0 }, '#2f566a');
+TILES[T.CARWRECK] = t('사고 차량', { walkMul: 0.6, drive: false }, '#3b2f2a');
 
 export const isWalk = (id: number) => TILES[id]?.walk ?? false;
 export const isDrive = (id: number) => TILES[id]?.drive ?? false;
