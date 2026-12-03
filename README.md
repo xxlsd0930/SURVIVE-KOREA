@@ -4,6 +4,13 @@
 **현재 상태: Phase 0·1·2 완료.** 탐험·파밍·생존·성장·차량 이동이 실제 멀티플레이 서버에서 동작한다. 재난·NPC(Phase 3), PvP·악명(Phase 4), 최종 보스(Phase 5)는 아직 없다.
 
 ## 실행 방법
+**Windows 간편 실행 (Phase 2.5):**
+- `START_GAME.bat`: 이 PC 전용(127.0.0.1). 준비되면 브라우저가 열린다.
+- `START_GAME_LAN.bat`: 같은 공유기 친구와 할 때.
+- `STOP_GAME.bat`: 이 게임 서버만 종료한다.
+- `START_DEV.bat`, `RUN_TESTS.bat`: 개발·테스트용.
+- 포트포워딩·방화벽은 자동으로 바꾸지 않는다.
+
 
 요구 사항: Node.js 22.5 이상 (내장 `node:sqlite` 사용).
 
@@ -18,7 +25,7 @@ npm start            # 빌드 후 서버 실행 → http://localhost:8080
 - 이동 시간 측정: `node dist/tools/travelTime.js [seed] [차량]` · 지역별 파밍 표: `node dist/tools/regionSupply.js`
 - 지도 데이터 파이프라인·Map Viewer: `docs/DATA_PIPELINE.md`
 
-환경 변수: `PORT`(8080), `MIN_PLAYERS`(2), `MAX_ROOMS`(12), `COUNTDOWN_SEC`(5), `SESSION_SEC`(1800), `JOIN_CUTOFF_SEC`(300, 신규 난입 허용 시간), `DB_FILE`, `SK_REAL_MAP`(0=절차 생성), `SK_TEST_HOOKS`(1=테스트 전용 명령 허용, 운영 금지).
+환경 변수: `PORT`(8080), `HOST`(127.0.0.1, LAN은 0.0.0.0), `SK_SEED`(테스트 방 고정 시드), `MIN_PLAYERS`(2), `MAX_ROOMS`(12), `COUNTDOWN_SEC`(5), `SESSION_SEC`(1800), `JOIN_CUTOFF_SEC`(300, 신규 난입 허용 시간), `DB_FILE`, `SK_REAL_MAP`(0=절차 생성), `SK_TEST_HOOKS`(1=테스트 전용 명령 허용, 운영 금지).
 
 ## 게임 흐름
 
@@ -98,3 +105,14 @@ npm start            # 빌드 후 서버 실행 → http://localhost:8080
 - GameSim의 `damage(cause)`, `setEnvironment`(외기 온도), `addInfection`, `addBleed` 가 재난·NPC 연결 지점이다.
 - 데이터: `data/disasters.json`(재난 23종), `data/npcs.json`(NPC 12종)은 Phase 3에서 연결한다.
 - 먼저 할 일: P2-Q1 수정, Phase 2 행동 포함 20인 부하 테스트.
+
+## Phase 2.5 (2026-12-03)
+- **바뀐 점:**
+  - 부산 등 전 지역 필수 시설과 도보 접근을 보장하고, 지역 특산품 보장 컨테이너를 둔다.
+  - 서울 잔해를 차량 437대 오브젝트로 줄이고, 서울행 주행이 전 시드에서 목표 시간 안에 들어온다.
+  - 렌더링을 최적화했다(서울 줌1, CPU 4배 감속 기준 6.6 → 69.9 FPS).
+  - F3 실측 성능 모니터, 그래픽 설정, 상호작용 대상 개선(시야 판정, Q 순환, 실패 이유), 실행 스크립트.
+- **테스트:** `npm test` 175/175, 실제 브라우저 2개 E2E 17/17.
+- **미실행:** 20인·장시간 부하, 전체 시나리오 브라우저 테스트, 2인 장거리 합류 플레이(배포 전 단계로 미룸).
+- **상세:** `docs/PHASE2_5_REPORT.md`, `docs/PERFORMANCE.md`
+

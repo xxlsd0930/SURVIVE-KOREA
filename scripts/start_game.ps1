@@ -1,6 +1,6 @@
 ﻿# SURVIVE KOREA 서버를 백그라운드로 켜고, 준비(/api/health 응답)되면 브라우저를 연다.
 # -Lan: 같은 공유기 LAN 접속 허용(HOST=0.0.0.0). 기본은 이 PC 전용(127.0.0.1). 포트포워딩·방화벽은 바꾸지 않는다.
-param([switch]$Lan, [int]$Port = 8080)
+param([switch]$Lan, [int]$Port = 8080, [switch]$NoBrowser)
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Host 'Node.js 가 설치되어 있지 않습니다. https://nodejs.org 에서 LTS 버전을 설치하세요.'; exit 1 }
@@ -29,5 +29,5 @@ if ($Lan) {
   $ips = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254*' }).IPAddress
   Write-Host "LAN 모드: 같은 공유기 친구는 http://<이 PC IP>:$Port/ 로 접속 ($($ips -join ', ')). Windows 방화벽이 묻는다면 '개인 네트워크'만 허용하세요."
 }
-Start-Process "http://localhost:$Port/"
+if (-not $NoBrowser) { Start-Process "http://localhost:$Port/" }
 Write-Host '종료하려면 STOP_GAME.bat 를 실행하세요.'

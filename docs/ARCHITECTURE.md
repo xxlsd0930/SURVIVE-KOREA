@@ -184,3 +184,17 @@ export class GameSim {
 - hp ≤ 0 → 사망 1회 처리(멱등): 이동 중지, 하차, 인벤토리·장비 전부 드롭 컨테이너('d')로, 숙련도·버프 초기화, `death` 메시지, `respawnAt = now + RESPAWN_SEC(20, balance.json)`.
 - 재출생은 출생 지역 + 직업 재선택. 서버 시간·월드 상태(열린 컨테이너, 차량 위치)는 유지.
 - Phase 4 악명/범죄 기록은 캐릭터가 아니라 프로필(PersistenceManager)에 붙일 것 — 캐릭터 초기화와 분리.
+
+## P2.5. Phase 2.5 추가 인터페이스
+- **gameStart 선택 필드:** `buildingRegions[]`(건물 순서별 지역 인덱스, -1 = 지역 밖), `regionIds[]`, `wrecks[]`([x,y,w,h,dir] 평탄화, 1대 = 렌더 오브젝트 1개, 충돌은 같은 칸의 WRECK 타일). 이전 클라이언트는 이 필드를 무시한다.
+- **pong 선택 필드:** `tk`(방 틱 Hz·처리시간 avg/p95/p99/max·스냅샷 간격), `bo`/`bi`(이 연결 누적 송수신 바이트).
+- **MapGen:**
+  - `wrecks`, `stats.facilities`(보충 로그), `stats.access`, `stats.seoulWrecks`
+  - `ContainerSpawn.specialty` → `ContainerEnt.specialty`(LootSystem 보장 규칙)
+- **`server/world/access.ts`:** 서버 이동·조사 조건과 같은 접근성 판정. 지도 생성 최종 검증과 `tools/facilityCheck.ts`가 함께 쓴다.
+- **`server/match/TickStats.ts`:** 방 틱 처리시간·간격·스냅샷 간격 분포(최근 60초). `/api/health.tick[]`과 F3에 쓴다.
+- **클라이언트:**
+  - `useSel(selector)`: 얕은 비교 구독. 선택자는 평평한 값만 돌려준다.
+  - `Engine.viewPos()`: 표시용 보간 위치. 게임 판정에는 `renderPos()`를 쓴다.
+  - 미로드 청크는 예측에서 막힘으로 처리한다.
+- **실행:** 기본 HOST `127.0.0.1`(LAN은 `HOST=0.0.0.0`). `SK_PID_FILE`(실행 스크립트 전용), `SK_SEED`(테스트 방 고정 시드).
