@@ -378,6 +378,8 @@ export const NPC_PAL: Record<string, CharPalette> = {
   merchant: { jacket: '#7a5a2a', pants: '#3a3226', skin: '#d8ab86', hair: '#4a3a2a', shoe: '#222', hat: { kind: 'cap', color: '#c8b070' }, bag: true },
   medic: { jacket: '#e6e6e0', pants: '#e6e6e0', skin: '#e0b48e', hair: '#1c1612', shoe: '#ddd', style: 'gown', vest: '#d8d8d0' },
   rescuer: { jacket: '#e8741c', pants: '#2e3440', skin: '#d4a682', hair: '#121212', shoe: '#111', style: 'stripe', hat: { kind: 'hard', color: '#e8e8e0' } },
+  // Phase 5 최종 보스 '재앙의 근원: 제로' (가상 개체 — 큰 체격·검붉은 변이)
+  zero: { jacket: '#2a0e12', pants: '#1a080a', skin: '#5a1e2a', hair: '#0a0204', shoe: '#0a0204', vest: '#6a1420', style: 'camo' },
 };
 const SKIN = ['#e0b48e', '#d8ab86', '#e3b995', '#c99a76', '#d4a682'];
 const HAIR = ['#1c1612', '#2a1d14', '#121212', '#3a2a1a', '#4a3a2a'];

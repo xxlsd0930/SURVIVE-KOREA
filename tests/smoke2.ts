@@ -58,6 +58,13 @@ async function main() {
     await sleep(400);
     check('먼 청크 요청 거부', A.stats.chunksReceived === before);
 
+    // Phase 4 지도 공개 규칙이 켜져 있으면 정확 좌표는 같은 파티원에게만 간다 → A·B 를 파티로 묶은 뒤 같은 기준(±1타일)으로 동기화를 검사한다.
+    // (파티가 아닌 생존자에게 좌표가 가지 않는 것은 smoke4.ts 가 실제 WebSocket 메시지로 따로 검사)
+    if (process.env.SK_PHASE4 !== '0' && process.env.SK_MAPRULES !== '0') {
+      const inv = await A.party('invite', B.playerId);
+      const acc = await B.party('accept', A.playerId);
+      check('Phase 4: A·B 파티 결성 (지도 정확 좌표 조건)', inv.ok && acc.ok, `${inv.msg} / ${acc.msg}`);
+    }
     // (4) A 이동 → B 시점에서 A 위치 변화
     await B.waitFor(m => m.t === 'map' && m.players.some(p => p.id === A.playerId), 5000, 'map with A');
     const aBefore = B.mapPlayers.find(p => p.id === A.playerId)!;
@@ -74,9 +81,9 @@ async function main() {
     await B.waitFor(m => m.t === 'map', 3000, 'map refresh');
     await B.waitFor(m => m.t === 'map', 3000, 'map refresh 2');
     const aAfter = B.mapPlayers.find(p => p.id === A.playerId)!;
-    const seenMove = Math.hypot(aAfter.x - aBefore.x, aAfter.y - aBefore.y);
+    const seenMove = Math.hypot(aAfter.x! - aBefore.x!, aAfter.y! - aBefore.y!);
     // 4방향 왕복이라 최종 변위는 작을 수 있으므로, 이동 중간 시점도 확인
-    check('B 시점에서 A 위치 동기화(map)', Math.abs(aAfter.x - Math.round(A.stats.x)) <= 1 && Math.abs(aAfter.y - Math.round(A.stats.y)) <= 1, `A서버=(${A.stats.x.toFixed(1)},${A.stats.y.toFixed(1)}) B가 본 A=(${aAfter.x},${aAfter.y}) 변위=${seenMove.toFixed(1)} 최종변위=${moved.toFixed(1)}`);
+    check('B 시점에서 A 위치 동기화(map)', Math.abs(aAfter.x! - Math.round(A.stats.x)) <= 1 && Math.abs(aAfter.y! - Math.round(A.stats.y)) <= 1, `A서버=(${A.stats.x.toFixed(1)},${A.stats.y.toFixed(1)}) B가 본 A=(${aAfter.x},${aAfter.y}) 변위=${seenMove.toFixed(1)} 최종변위=${moved.toFixed(1)}`);
 
     // 실시간 스냅샷 경로: B 를 A 근처로 보낼 수 없으므로(서버 권한), A 가 한 방향으로 계속 움직이는 동안 B 의 map 변화 측정
     const p0 = B.mapPlayers.find(p => p.id === A.playerId)!;
@@ -89,7 +96,7 @@ async function main() {
     }
     await B.waitFor(m => m.t === 'map', 3000, 'map refresh 3');
     const p1 = B.mapPlayers.find(p => p.id === A.playerId)!;
-    check('A 이동이 B에게 반영', Math.hypot(p1.x - p0.x, p1.y - p0.y) > 1, `B가 본 A 이동량=${Math.hypot(p1.x - p0.x, p1.y - p0.y).toFixed(1)}타일 (A 최대 직선 이동 ${best.toFixed(1)})`);
+    check('A 이동이 B에게 반영', Math.hypot(p1.x! - p0.x!, p1.y! - p0.y!) > 1, `B가 본 A 이동량=${Math.hypot(p1.x! - p0.x!, p1.y! - p0.y!).toFixed(1)}타일 (A 최대 직선 이동 ${best.toFixed(1)})`);
 
     // 스냅샷 ents 경로 (VIEW_RADIUS 안일 때만)
     const d = Math.hypot(A.stats.x - B.stats.x, A.stats.y - B.stats.y);
@@ -107,6 +114,14 @@ async function main() {
     for (const X of extra) for (const Y of extra) if (X !== Y && !pair && Math.hypot(X.stats.x - Y.stats.x, X.stats.y - Y.stats.y) <= 30) pair = [X, Y]; // Phase 2.5: Y 가 아래에서 최대 ~5타일 움직이므로 시야(40) 안에 남도록 여유 10타일 (판정 조건은 그대로)
     if (pair) {
       const [X, Y] = pair;
+      // Phase 4 근거리 시야: 30타일 안이어도 건물에 가리면 스냅샷에 안 나온다(규칙). 거리만으로 고른 쌍이라 X·Y 를 파티로 묶어
+      // 같은 기준(오차 0.6·실시간 이동)으로 스냅샷 경로를 검사한다. 벽 가림 자체는 phase4.test·smoke4·e2e_p4 가 따로 검사.
+      if (process.env.SK_PHASE4 !== '0' && process.env.SK_VISION !== '0') {
+        const inv = await X.party('invite', Y.playerId);
+        const acc = await Y.party('accept', X.playerId);
+        check('Phase 4: X·Y 파티 결성 (근거리 시야 조건)', inv.ok && acc.ok, `${inv.msg} / ${acc.msg}`);
+        await sleep(400);
+      }
       const e = X.others.get(Y.playerId);
       check('X 스냅샷 ents 에 Y 포함(시야 내 실시간)', !!e && Math.hypot(e.x - Y.stats.x, e.y - Y.stats.y) < 0.6, `거리 ${Math.hypot(X.stats.x - Y.stats.x, X.stats.y - Y.stats.y).toFixed(1)}, X가 본 Y=(${e?.x},${e?.y}) 이름=${e?.n}`);
       let movedY = 0;

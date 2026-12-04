@@ -1,7 +1,7 @@
 // 가상 클라이언트 (Node). 실제 브라우저 클라이언트와 같은 프로토콜을 사용한다.
 // QA 부하 테스트·스모크 테스트에서 사용. 결과는 "가상 클라이언트" 결과로 구분해 기록할 것.
 import WebSocket from 'ws';
-import type { C2S, S2C, Profile, EntSnap, MapPlayer, Action, SelfState, BoxView, ProfessionId, MeSnap } from '../shared/protocol';
+import type { C2S, S2C, Profile, EntSnap, MapPlayer, Action, SelfState, BoxView, ProfessionId, MeSnap, SocialState, JusticeState } from '../shared/protocol';
 
 export interface BotStats {
   snaps: number; lastSnapAt: number; snapIntervals: number[]; // ms
@@ -23,6 +23,11 @@ export class BotClient {
   others = new Map<number, EntSnap>();
   mapPlayers: MapPlayer[] = [];
   log: S2C[] = [];
+  /** Phase 5: 최종 목표 상태·결과·받은 뉴스 문구 */
+  final: Extract<S2C, { t: 'final' }>['s'] | null = null;
+  outcome: Extract<S2C, { t: 'outcome' }>['r'] | null = null;
+  outcomes: Extract<S2C, { t: 'outcome' }>['r'][] = [];
+  news: string[] = [];
   keepLog = true;
   // ---- Phase 2 ----
   self: SelfState | null = null;
@@ -32,6 +37,14 @@ export class BotClient {
   fx: Extract<S2C, { t: 'fx' }>[] = [];
   deaths: Extract<S2C, { t: 'death' }>[] = [];
   toasts: string[] = [];
+  // ---- Phase 4 ----
+  social: SocialState | null = null;
+  justice: JusticeState | null = null;
+  alerts: string[] = [];
+  /** 원본 문자열 (지도·스냅샷 정확 좌표 유출 검사용, 최근 것만) */
+  rawMaps: string[] = [];
+  rawSnaps: string[] = [];
+  keepRaw = false;
   private rid = 0;
   private actWaiters = new Map<number, (r: { ok: boolean; msg?: string }) => void>();
   private driveTimer: NodeJS.Timeout | null = null;
@@ -50,7 +63,12 @@ export class BotClient {
       this.ws.on('error', reject);
       this.ws.on('message', (d: Buffer) => {
         this.stats.bytesIn += d.length;
-        const m = JSON.parse(d.toString()) as S2C;
+        const raw = d.toString();
+        const m = JSON.parse(raw) as S2C;
+        if (this.keepRaw) {
+          if (m.t === 'map') { this.rawMaps.push(raw); if (this.rawMaps.length > 200) this.rawMaps.splice(0, 100); }
+          if (m.t === 'snap' || m.t === 'fx') { this.rawSnaps.push(raw); if (this.rawSnaps.length > 400) this.rawSnaps.splice(0, 200); }
+        }
         if (m.t === 'snap') { this.stats.snapBytes.push(d.length); if (this.stats.snapBytes.length > 2000) this.stats.snapBytes.splice(0, 1000); }
         this.onMsg(m);
       });
@@ -85,7 +103,13 @@ export class BotClient {
       case 'chunk': this.stats.chunksReceived++; break;
       case 'pong': this.stats.rtt.push(Date.now() - m.c); if (this.stats.rtt.length > 500) this.stats.rtt.splice(0, 250); break;
       case 'error': this.stats.errors.push(m.msg); break;
-      case 'msg': if (m.kind === 'toast' || m.kind === 'system') this.toasts.push(m.text); if (this.toasts.length > 200) this.toasts.splice(0, 100); break;
+      case 'msg': if (m.kind === 'toast' || m.kind === 'system') this.toasts.push(m.text); if (m.kind === 'alert') this.alerts.push(m.text); if (this.toasts.length > 200) this.toasts.splice(0, 100); break;
+      case 'social': this.social = m.s; break;
+      case 'justice': this.justice = m.s; break;
+      // ---- Phase 5 ----
+      case 'final': this.final = m.s; break;
+      case 'outcome': this.outcome = m.r; this.outcomes.push(m.r); break;
+      case 'disasters': for (const n of m.news) if (!this.news.includes(n.text)) this.news.push(n.text); break;
     }
     for (const w of [...this.waiters]) if (w.pred(m)) { clearTimeout(w.timer); this.waiters.splice(this.waiters.indexOf(w), 1); w.resolve(m); }
   }
@@ -97,8 +121,8 @@ export class BotClient {
     });
   }
 
-  async hello(guest?: { guestId: string; guestKey: string }) {
-    this.send({ t: 'hello', name: this.name, guestId: guest?.guestId, guestKey: guest?.guestKey });
+  async hello(guest?: { guestId: string; guestKey: string }, recover = false) {
+    this.send({ t: 'hello', name: this.name, guestId: guest?.guestId, guestKey: guest?.guestKey, ...(recover ? { recover: true } : {}) });
     const w = await this.waitFor<Extract<S2C, { t: 'welcome' }>>(m => m.t === 'welcome', 5000, 'welcome');
     this.pingTimer = setInterval(() => this.send({ t: 'ping', c: Date.now() }), 1000);
     return w;
@@ -132,6 +156,27 @@ export class BotClient {
     const m = await p as Extract<S2C, { t: 'msg' }>;
     return JSON.parse(m.text.slice(8));
   }
+  // ---- Phase 4 ----
+  /** 파티·거래·현상금 요청 → socialResult 대기 */
+  async social4(m: Extract<C2S, { t: 'party' } | { t: 'trade' }>, timeoutMs = 4000): Promise<{ ok: boolean; msg?: string }> {
+    const p = this.waitFor<Extract<S2C, { t: 'socialResult' }>>(x => x.t === 'socialResult' && x.op === m.t, timeoutMs, `socialResult ${m.t}`);
+    this.send(m);
+    const r = await p;
+    return { ok: r.ok, msg: r.msg };
+  }
+  party(op: 'invite' | 'accept' | 'decline' | 'leave' | 'kick', id?: number) { return this.social4({ t: 'party', op, ...(id !== undefined ? { id } : {}) }); }
+  trade(op: 'request' | 'accept' | 'decline' | 'offer' | 'confirm' | 'cancel', extra: { id?: number; items?: { uid: number; q: number }[]; ver?: number } = {}) { return this.social4({ t: 'trade', op, ...extra }); }
+  async justiceView(timeoutMs = 4000) { const p = this.waitFor<Extract<S2C, { t: 'justice' }>>(m => m.t === 'justice', timeoutMs, 'justice'); this.send({ t: 'justice', op: 'view' }); return (await p).s; }
+  async acceptContract(contract: number) {
+    const r = this.waitFor<Extract<S2C, { t: 'socialResult' }>>(m => m.t === 'socialResult' && m.op === 'justice', 4000, 'justice accept');
+    this.send({ t: 'justice', op: 'accept', contract });
+    const x = await r; return { ok: x.ok, msg: x.msg };
+  }
+  waitSocial(pred: (s: SocialState) => boolean, timeoutMs = 5000, label = 'social') {
+    if (this.social && pred(this.social)) return Promise.resolve(this.social);
+    return this.waitFor<Extract<S2C, { t: 'social' }>>(m => m.t === 'social' && pred(m.s), timeoutMs, label).then(m => m.s);
+  }
+
   waitSelf(pred: (s: SelfState) => boolean, timeoutMs = 5000, label = 'self') {
     if (this.self && pred(this.self)) return Promise.resolve(this.self);
     return this.waitFor<Extract<S2C, { t: 'self' }>>(m => m.t === 'self' && pred(m.s), timeoutMs, label).then(m => m.s);

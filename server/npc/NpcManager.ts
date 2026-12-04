@@ -57,6 +57,10 @@ export class NpcManager {
   zoneZombie: (x: number, y: number) => number = () => 1;
   disasterAlive: (id: number) => boolean = () => true;
   seoulBias: () => number = () => 1;
+  /** Phase 5: 최종 보스 피해 경로 (FinalSim.bossDamage). 보스는 방어막·단계 규칙이 있어 일반 피해식을 쓰지 않는다 */
+  bossHook: ((n: Npc, amount: number, by: Character | null, kind: string) => number) | null = null;
+  /** Phase 5: 생성 허용 여부 (최종 구역 개방 이후 구역 안에는 보스·소환체 외 생성 금지). false = 생성 안 함 */
+  spawnFilter: ((def: NpcDef, x: number, y: number, src: number | null) => boolean) | null = null;
 
   constructor(core: SimCore) {
     this.core = core;
@@ -77,6 +81,7 @@ export class NpcManager {
   spawn(defId: string, x: number, y: number, o: { src?: number | null; persistent?: boolean; ambient?: boolean; force?: boolean } = {}): Npc | null {
     const def = NPCS[defId];
     if (!def) return null;
+    if (this.spawnFilter && !this.spawnFilter(def, x, y, o.src ?? null)) return null;
     if (!o.force) {
       if (this.npcs.size >= NB.caps.total) return null;
       if (!HOSTILE.has(def.ai) && !def.hostile && this.count(n => !isHostile(n)) >= NB.caps.friendlyTotal) return null;
@@ -156,6 +161,7 @@ export class NpcManager {
         if (now - n.diedAt > 8) this.remove(n);
         continue;
       }
+      if (n.def.ai === 'boss') continue; // Phase 5: 최종 보스는 FinalSim 이 판단·이동·공격
       const tier = core.active.tierAt(n.x, n.y);
       if (tier === 0) { this.maybeDespawn(n, now); continue; }
       n.farSince = 0;
@@ -391,6 +397,7 @@ export class NpcManager {
   /** 피해 적용. 반환: 실제 피해량 (우호 NPC는 0) */
   damage(n: Npc, amount: number, by: Character | null, kind: 'melee' | 'gun' | 'vehicle' = 'melee'): number {
     if (n.state === 'dead' || amount <= 0) return 0;
+    if (n.def.ai === 'boss') return this.bossHook ? this.bossHook(n, amount, by, kind) : 0;
     if (!isHostile(n) && NB.combat.friendlyInvulnerable) return 0;
     const dmg = amount * (1 - (n.def.armor ?? 0));
     n.hp -= dmg;
@@ -419,6 +426,7 @@ export class NpcManager {
       const xp = NB.reward.killXp[n.def.id] ?? 0;
       if (xp > 0) addXp(this.core, by, kind === 'vehicle' ? 'driving' : 'combat', kind === 'vehicle' ? xp * 0.5 : xp, `kill:${n.def.id}`);
     }
+    this.core.p5?.onNpcKill(n, by);
   }
 
   rollDrops(n: Npc) {
@@ -450,13 +458,18 @@ export class NpcManager {
         if (!circles.some(b => Math.hypot(b.x - n.x, b.y - n.y) < b.r + n.r)) continue;
         n.vehHitAt = now;
         this.stats.vehicleHits++;
+        if (n.def.ai === 'boss') { v.hp = Math.max(0, v.hp - C.vehicleSelfDmgPerHit * 6); v.ver++; v.st.v *= 0.2; this.damage(n, sp * C.vehicleHitDmgPerSpeed, driver, 'vehicle'); continue; } // 보스는 밀리지 않는다
         // 밀어내기 (진행 방향)
         const kx = Math.cos(v.st.a) * C.knockback, ky = Math.sin(v.st.a) * C.knockback;
         const r = moveCircle(this.core.get, n.x, n.y, kx, ky, n.r, 'walk'); n.x = r.x; n.y = r.y; this.grid.update(n);
         v.hp = Math.max(0, v.hp - C.vehicleSelfDmgPerHit * (n.def.hp > 150 ? 4 : 1)); v.ver++;
         v.st.v *= n.def.hp > 150 ? 0.4 : 0.8;
         if (isHostile(n)) this.damage(n, sp * C.vehicleHitDmgPerSpeed, driver, 'vehicle');
-        else { this.core.fx(n.x, n.y, 'crash', { id: v.id }); this.setState(n, 'flee'); } // 우호 NPC: 피해 없음(밀려남), Phase 4 범죄 기록 전까지
+        else {
+          // 우호 NPC: 피해 면역(밀려남). Phase 4: 서버가 실제 운전자(접속 중·운전석)에게 귀속할 수 있으면 별도 범죄 유형으로 기록 — 같은 접촉의 반복은 Justice 가 합친다
+          this.core.fx(n.x, n.y, 'crash', { id: v.id }); this.setState(n, 'flee');
+          if (driver && driver.alive && driver.vehicle === v.id && driver.seat === 0) this.core.pvp?.onNpcCollision(driver, n.id, v.id);
+        }
       }
     }
   }
@@ -512,7 +525,7 @@ export class NpcManager {
       const key = `${n.id}:${c.pid}`;
       if (now < (this.medicCd.get(key) ?? 0)) return { ok: false, msg: `의료진: "조금 쉬었다 오세요." (${Math.ceil((this.medicCd.get(key)! - now))}초)` };
       this.medicCd.set(key, now + S.medicCd);
-      c.hp = Math.min(maxHp(c), c.hp + S.medicHeal); c.bleed = 0; addInfection(c, S.medicInfect);
+      c.hp = Math.min(maxHp(c), c.hp + S.medicHeal); c.bleed = 0; c.bleedBy = null; addInfection(c, S.medicInfect);
       this.core.markDirty(c);
       this.core.fx(c.x, c.y, 'heal', { id: c.pid, amount: S.medicHeal });
       this.core.toast(c.pid, '의료진에게 치료를 받았습니다. (체력 회복·지혈·감염 완화)');

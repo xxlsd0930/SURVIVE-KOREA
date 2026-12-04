@@ -44,7 +44,17 @@ async def wait_until(pg, expr, timeout=60, step=0.3):
         await pg.wait_for_timeout(int(step * 1000))
     return False
 
+async def dismiss_intro(pg):
+    """Phase 5: 게임 시작 시 뜨는 접속 안내(오프닝 뉴스·경고·목표)를 실제 사용자처럼 '건너뛰기' 로 닫는다 (세션당 1회)"""
+    for _ in range(12):
+        if await pg.evaluate("!!document.querySelector('[data-testid=intro]')"):
+            await pg.click('[data-testid=intro-skip]'); await pg.wait_for_timeout(250); return True
+        if await pg.evaluate("window.__SK && window.__SK.state.inGame && window.__SK.state.intro === null && !!window.__SK.state.sessionId"): return False
+        await pg.wait_for_timeout(250)
+    return False
+
 async def pick_region(pg, region_id):
+    await dismiss_intro(pg)
     regions = json.loads(urllib.request.urlopen(URL + 'data/regions.json').read())['regions']
     r = next(r for r in regions if r['id'] == region_id)
     box = await pg.evaluate("""() => { const c = [...document.querySelectorAll('canvas')].find(c => c.style.cursor === 'pointer') || document.querySelector('canvas'); const b = c.getBoundingClientRect(); return {x:b.left, y:b.top, w:c.clientWidth, h:c.clientHeight}; }""")
@@ -119,6 +129,16 @@ async def main():
             ok = await wait_until(A, "(window.__SK.state.mapPlayers||[]).length >= 2", 6)
             check('전국 생존자 지도 데이터에 2명', ok)
 
+            # Phase 4: 지도 공개 규칙이 켜져 있으면 정확 좌표는 같은 파티원에게만 간다 → A·B 를 파티로 묶고 같은 기준(오차 <1.5)으로 검사
+            if await wait_until(A, "!!(window.__SK.state.social && window.__SK.state.social.flags.party)", 4):
+                bid = await B.evaluate("window.__SK.state.you")
+                aid = await A.evaluate("window.__SK.state.you")
+                await A.evaluate(f"window.__SK.net.send({{t: 'party', op: 'invite', id: {bid}}})")
+                await wait_until(B, "(window.__SK.state.social?.invites||[]).length > 0", 4)
+                await B.evaluate(f"window.__SK.net.send({{t: 'party', op: 'accept', id: {aid}}})")
+                okp = await wait_until(A, "(window.__SK.state.social?.party?.members||[]).length === 2", 5)
+                check('Phase 4: A·B 파티 결성 (지도 정확 좌표 조건)', okp)
+                await wait_until(A, f"(window.__SK.state.mapPlayers||[]).some(p => p.id === {bid} && p.x != null)", 5)
             # B 키보드 이동 → A가 보는 B 위치 변화
             b0 = await B.evaluate("window.__SK.me")
             seen0 = await A.evaluate("(window.__SK.state.mapPlayers||[]).find(p => p.n === 'QA영희') || null")

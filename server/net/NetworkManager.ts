@@ -85,6 +85,10 @@ export class NetworkManager {
       case 'input': return room?.input(conn, msg);
       case 'chunks': return room?.chunks(conn, msg.keys);
       case 'chat': return room?.chat(conn, msg.ch, msg.text);
+      // Phase 4
+      case 'party': return room ? room.party(conn, msg.op, msg.id) : conn.send({ t: 'socialResult', op: 'party', ok: false, msg: '방에 있지 않습니다' });
+      case 'trade': return room ? room.trade(conn, msg.op, msg) : conn.send({ t: 'socialResult', op: 'trade', ok: false, msg: '방에 있지 않습니다' });
+      case 'justice': return room?.justiceMsg(conn, msg.op, msg.contract);
     }
   }
 
@@ -92,7 +96,9 @@ export class NetworkManager {
     if (conn.profile) return; // 연결당 1회
     const name = validName(msg.name);
     if (!name) return conn.send({ t: 'error', msg: '닉네임은 2~12자의 한글/영문/숫자/_ 만 가능합니다.', code: 'bad_name' });
-    const profile = this.db.hello(name, msg.guestId, msg.guestKey);
+    // Phase 4 계정 복구: recover=true 면 guestId·guestKey 가 맞을 때만 그 계정으로, 틀리면 새 계정을 만들지 않고 거절
+    const profile = this.db.hello(name, msg.guestId, msg.guestKey, !!msg.recover);
+    if (!profile) return conn.send({ t: 'error', msg: '복구 코드가 올바르지 않습니다. (새 계정을 만들면 이전 계정의 기록과 자동으로 연결되지 않습니다)', code: 'bad_recovery' });
     // 같은 계정의 이전 연결은 종료 (재접속 시 캐릭터 인계를 위해)
     const old = this.byGuest.get(profile.guestId);
     if (old && old !== conn) {

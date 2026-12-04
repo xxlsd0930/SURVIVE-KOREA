@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useStore, setState, loadSettings, saveSettings, toast } from '../store';
 import { net, loadProfile } from '../net';
 import { leaveRoom } from '../session';
+import { ResultsView } from './Final';
 import { MenuBackground, AlertTicker } from './MenuBackground';
 import type { RoomInfo } from '../../../shared/protocol';
 
@@ -31,7 +32,7 @@ function Title() {
     <div style={{ marginBottom: 26 }}>
       <div style={{ fontSize: 50, fontWeight: 900, letterSpacing: '-.02em', color: '#e9e4d2', textShadow: '0 3px 0 #000, 0 0 24px rgba(232,137,28,.35)' }}>대한민국에서 살아남기</div>
       <div style={{ fontSize: 20, letterSpacing: '.5em', color: '#e8891c', fontWeight: 700, marginTop: 2 }}>SURVIVE KOREA</div>
-      <div style={{ fontSize: 12, color: '#8b8b84', marginTop: 8 }}>개발 빌드 · Phase 2 (생존·파밍·성장·차량)</div>
+      <div style={{ fontSize: 12, color: '#8b8b84', marginTop: 8 }}>개발 빌드 · Phase 4 (PvP·악명·현상금·파티·거래)</div>
     </div>
   );
 }
@@ -55,8 +56,38 @@ export function NameEntry() {
         <input className="field" autoFocus value={name} maxLength={12} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && go()} style={{ width: '100%' }} placeholder="2~12자" />
         <div style={{ fontSize: 12, color: '#8b8b84', margin: '8px 0 14px' }}>게스트 계정으로 저장됩니다 (이 브라우저에만 보관). 실제 이름·개인정보는 입력하지 마세요.</div>
         <button className="btn primary" disabled={!ok} onClick={go} style={{ width: '100%' }}>확인</button>
+        <AccountRecovery />
       </div>
     </Shell>
+  );
+}
+
+/**
+ * Phase 4 계정 복구: 다른 브라우저에서 같은 계정(악명·범죄 기록 포함)을 이어 쓴다.
+ * 복구 코드 = guestId.guestKey (본인 확인용 비밀값 — 남에게 보여 주지 말 것). 서버가 틀린 코드를 받으면 새 계정을 만들지 않고 거절한다.
+ */
+export function AccountRecovery() {
+  const s = useStore();
+  const [code, setCode] = useState('');
+  const [show, setShow] = useState(false);
+  const mine = s.profile ? `${s.profile.guestId}.${s.profile.guestKey}` : '';
+  return (
+    <div data-testid="account-recovery" style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid #2a2d30', fontSize: 12 }}>
+      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 6 }}>계정 복구 (다른 브라우저에서 같은 계정 쓰기)</div>
+      <div style={{ display: 'flex', gap: 6 }}>
+        <input className="field" data-testid="recover-input" value={code} onChange={e => setCode(e.target.value)} placeholder="복구 코드 붙여넣기" style={{ flex: 1, fontSize: 12 }} />
+        <button className="btn" data-testid="recover-btn" disabled={code.trim().length < 40} onClick={() => { if (!net.recover(code)) toast('복구 코드 형식이 올바르지 않습니다'); else { setCode(''); setState({ screen: 'menu' }); } }}>불러오기</button>
+      </div>
+      {mine && (
+        <div style={{ marginTop: 8 }}>
+          <button className="btn" data-testid="show-code" style={{ fontSize: 12, padding: '3px 8px' }} onClick={() => setShow(!show)}>{show ? '내 복구 코드 숨기기' : '내 복구 코드 보기'}</button>
+          {show && <div data-testid="my-code" style={{ marginTop: 6, fontFamily: 'monospace', wordBreak: 'break-all', background: '#0b0d0e', padding: 6, border: '1px solid #333' }}>{mine}</div>}
+        </div>
+      )}
+      <div style={{ color: '#8b8b84', marginTop: 6, lineHeight: 1.5 }}>
+        복구 코드는 이 계정의 열쇠입니다 — 다른 사람에게 보여 주지 마세요. 코드를 잃고 새 계정을 만들면 <b>이전 계정(악명·범죄 기록·현상금 포인트)과 자동으로 연결되지 않습니다.</b>
+      </div>
+    </div>
   );
 }
 
@@ -68,8 +99,8 @@ export function MainMenu() {
     ['서버 선택', () => { net.send({ t: 'listRooms' }); setState({ screen: 'browser' }); }, true],
     ['친구와 플레이', () => setState({ screen: 'friends' }), true],
     ['연습 모드', () => net.send({ t: 'createRoom', name: `${s.profile?.name || '나'}의 연습`, mode: 'practice', isPublic: false }), true, '혼자 플레이 · 실제 멀티플레이와 구분'],
-    ['생존 기록', () => {}, false, 'Phase 5 예정'],
-    ['범죄 기록', () => {}, false, 'Phase 4 예정'],
+    ['생존 기록', () => {}, false, '게임 종료 후 결과 화면에서 전적·업적 확인'],
+    ['범죄 기록', () => {}, false, '게임 중 C 키'],
     ['게임 방법', () => setState({ screen: 'howto' }), true],
     ['설정', () => setState({ screen: 'settings' }), true],
     ['제작진', () => setState({ screen: 'credits' }), true],
@@ -173,11 +204,11 @@ export function HowTo() {
   const keys: [string, string, string][] = [
     ['WASD', '이동 (화면 기준)', '구현'], ['Shift', '달리기', '구현'], ['마우스', '조준·바라보는 방향', '구현'], ['마우스 휠', '확대/축소', '구현'],
     ['Enter', '채팅', '구현'], ['M', '대한민국 전체 지도', '구현 (기본)'], ['ESC', '메뉴', '구현'], ['F3', '디버그 정보', '구현'],
-    ['좌클릭', '공격 (연습용 표적·적대 NPC · 플레이어 공격은 Phase 4)', '구현'], ['E', '조사·상호작용 (상자 열기, 차량 메뉴, 의료진·구조대원)', '구현'], ['F', '차량 탑승/하차', '구현'],
+    ['좌클릭', '공격 (적대 NPC·보스 · 다른 생존자는 정당방위·현상금 규칙)', '구현'], ['E', '조사·상호작용 (상자, 차량 메뉴, 의료진·구조대원, 제어 장치·정상화 버튼, 다른 생존자 치료)', '구현'], ['F', '차량 탑승/하차', '구현'],
     ['Tab', '인벤토리 (드래그로 이동·장착·퀵슬롯)', '구현'], ['K', '제작 메뉴', '구현'], ['1~6', '퀵슬롯 선택 (음식·약은 바로 사용)', '구현'],
     ['W/S', '운전: 가속 / 감속·후진', '구현'], ['A/D', '운전: 좌우 회전', '구현'], ['Space', '운전: 브레이크', '구현'], ['H', '경적', '구현'],
-    ['M 지도 클릭', '웨이포인트 지정 (우클릭: 해제)', '구현'], ['R', '재장전', '자동 (별도 키 없음)'], ['우클릭', '보조 행동', 'Phase 4 예정'],
-    ['C', '범죄자 목록', 'Phase 4 예정'], ['P', '파티', 'Phase 4 예정'],
+    ['M 지도 클릭', '웨이포인트 지정 (우클릭: 해제)', '구현'], ['R', '재장전', '자동 (별도 키 없음)'], ['Q', '겹친 상호작용 대상 바꾸기', '구현'],
+    ['C', '악명·현상금·범죄 기록', '구현'], ['P', '파티·물물교환', '구현'], ['J', '최종 목표 안내', '구현'],
   ];
   return (
     <Shell wide>
@@ -190,9 +221,10 @@ export function HowTo() {
           대한민국 어디서든 태어나 무작위 재앙 속에서 살아남고, 최종적으로 서울의 <b>세상 정상화 버튼</b>을 작동시키는 것이 목표입니다.
         </p>
         <div className="panel" style={{ padding: 12, background: '#1d1a12', borderColor: '#5a4a2a', fontSize: 14, color: '#e0c890', lineHeight: 1.6, marginBottom: 14 }}>
-          현재 빌드는 <b>Phase 2</b>입니다. 지금 할 수 있는 것: 출생 지역·직업 선택, 건물 탐색과 파밍, 인벤토리·퀵슬롯, 음식·물·의약품으로 생존 상태 관리,
-          지역 특산품, 행동으로 숙련도 성장, 제작·수리, 차량 탑승·운전·주유·수리(여럿이 함께 탑승), 사망과 재출생.
-          재난·좀비·약탈자(Phase 3), PvP·악명·파티(Phase 4), 서울 최종 보스(Phase 5)는 아직 구현되지 않았습니다.
+          현재 빌드는 <b>Phase 5</b>입니다. 출생 지역·직업 선택, 파밍·생존 관리·제작, 차량 이동, 재난·감염자·약탈자, PvP·악명·현상금·파티·물물교환에 더해
+          <b>최종 목표</b>가 구현되어 있습니다: 게임 시작 17분 후 서울 중앙 재난 통제센터(가상)에 <b>재앙의 근원: 제로</b>가 나타납니다.
+          제어 장치 A·B 를 서로 다른 두 사람이 함께 조작해 방어막을 약화시키고 처치한 뒤, 제한시간(30분) 안에 붉은 <b>세상 정상화 버튼</b>을 3초 유지하면
+          살아 있는 모든 생존자가 공동 승리합니다. 보스 등장 후 통제센터 단지는 휴전 구역이며, 보스 처치 후에는 재출생할 수 없습니다.
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr 120px', rowGap: 6, fontSize: 14 }}>
           {keys.map(([k, d, st]) => (
@@ -227,6 +259,7 @@ export function SettingsPage() {
             <button className="btn" disabled={name.trim().length < 2} onClick={() => { net.send({ t: 'setName', name: name.trim() }); net.name = name.trim(); toast('닉네임 변경 요청을 보냈습니다'); }}>변경</button>
           </div>
         </div>
+        <div style={{ marginBottom: 16 }}><AccountRecovery /></div>
         <div style={{ marginBottom: 16 }}>
           <div style={{ marginBottom: 6 }}>기본 확대 배율: {st.zoom.toFixed(1)}x</div>
           <input type="range" min={1} max={3} step={0.1} value={st.zoom} onChange={e => upd({ zoom: +e.target.value })} style={{ width: '100%' }} />
@@ -297,12 +330,13 @@ export function Credits() {
 
 export function Ended() {
   const s = useStore();
+  // Phase 5: 승패가 확정된 세션이면 결과 화면 (재접속해도 서버가 같은 결과를 다시 보낸다)
+  if (s.outcome) return <Shell wide><div style={{ width: '100%', maxHeight: '100vh', overflowY: 'auto' }}><ResultsView r={s.outcome} /></div></Shell>;
   return (
     <Shell wide>
       <div className="panel" style={{ width: 520, padding: 26, textAlign: 'center' }}>
         <div style={{ fontSize: 26, fontWeight: 900, color: '#e8891c', marginBottom: 10 }}>세션 종료</div>
         <p>{s.sessionEndReason || '게임이 종료되었습니다.'}</p>
-        <p style={{ fontSize: 13, color: '#c2a060' }}>결과 화면·승리/패배 판정은 Phase 5에서 구현 예정입니다.</p>
         <button className="btn primary" onClick={() => leaveRoom()}>메인 메뉴로</button>
       </div>
     </Shell>

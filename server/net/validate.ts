@@ -58,6 +58,10 @@ export function parseAction(a: any): Action | null {
     case 'horn': return { k: 'horn' };
     case 'attack': return isNum(a.aim, -10, 10) ? { k: 'attack', aim: a.aim } : null;
     case 'talk': return isId(a.npc) ? { k: 'talk', npc: a.npc } : null;
+    // Phase 5
+    case 'device': return a.id === 'A' || a.id === 'B' ? { k: 'device', id: a.id } : null;
+    case 'button': return { k: 'button' };
+    case 'treat': return isInt(a.target, 1, 1_000_000) ? { k: 'treat', target: a.target } : null;
     default: return null;
   }
 }
@@ -73,7 +77,8 @@ export function parseC2S(raw: string): C2S | null {
       if (!isStr(m.name, 40)) return null;
       if (m.guestId !== undefined && !isStr(m.guestId, 64)) return null;
       if (m.guestKey !== undefined && !isStr(m.guestKey, 64)) return null;
-      return { t: 'hello', name: m.name, guestId: m.guestId, guestKey: m.guestKey };
+      if (m.recover !== undefined && !isBool(m.recover)) return null;
+      return { t: 'hello', name: m.name, guestId: m.guestId, guestKey: m.guestKey, ...(m.recover ? { recover: true } : {}) };
     case 'setName':
       return isStr(m.name, 40) ? { t: 'setName', name: m.name } : null;
     case 'listRooms': return { t: 'listRooms' };
@@ -119,6 +124,28 @@ export function parseC2S(raw: string): C2S | null {
       return { t: 'chunks', keys: m.keys };
     }
     case 'ping': return isNum(m.c, -1e15, 1e15) ? { t: 'ping', c: m.c } : null;
+    // ---- Phase 4 ----
+    case 'party': {
+      if (!['invite', 'accept', 'decline', 'leave', 'kick'].includes(m.op)) return null;
+      if (m.op !== 'leave' && !isInt(m.id, 1, 100000)) return null;
+      return { t: 'party', op: m.op, ...(m.op !== 'leave' ? { id: m.id } : {}) };
+    }
+    case 'trade': {
+      if (!['request', 'accept', 'decline', 'offer', 'confirm', 'cancel'].includes(m.op)) return null;
+      if ((m.op === 'request' || m.op === 'accept' || m.op === 'decline') && !isInt(m.id, 1, 100000)) return null;
+      if (m.op === 'confirm' && !isInt(m.ver, 0, ID_MAX)) return null;
+      if (m.op === 'offer') {
+        if (!Array.isArray(m.items) || m.items.length > 16) return null;
+        if (!m.items.every((x: any) => x && typeof x === 'object' && isId(x.uid) && isQty(x.q))) return null;
+        return { t: 'trade', op: 'offer', items: m.items.map((x: any) => ({ uid: x.uid, q: x.q })) };
+      }
+      return { t: 'trade', op: m.op, ...(isInt(m.id, 1, 100000) ? { id: m.id } : {}), ...(m.op === 'confirm' ? { ver: m.ver } : {}) };
+    }
+    case 'justice': {
+      if (m.op === 'view') return { t: 'justice', op: 'view' };
+      if (m.op === 'accept' && isInt(m.contract, 1, ID_MAX)) return { t: 'justice', op: 'accept', contract: m.contract };
+      return null;
+    }
     default: return null;
   }
 }

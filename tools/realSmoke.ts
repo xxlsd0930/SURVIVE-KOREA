@@ -50,7 +50,7 @@ const check = (name: string, ok: boolean, detail = '') => { results.push({ name,
     check('A 이동(서버 권한)', moved > 1, `이동 ${moved.toFixed(1)}타일, ack ${A.stats.lastAck}/${A.seq}`);
     await B.waitFor(m => m.t === 'map', 5000, 'map');
     const seen = B.mapPlayers.find(p => p.id === A.playerId);
-    check('B가 A의 위치 수신(map)', !!seen && Math.hypot(seen.x - A.stats.x, seen.y - A.stats.y) < 3, seen ? `오차 ${Math.hypot(seen.x - A.stats.x, seen.y - A.stats.y).toFixed(2)}타일` : '없음');
+    check('B가 A의 위치 수신(map)', !!seen && Math.hypot((seen.x ?? 1e9) - A.stats.x, (seen.y ?? 1e9) - A.stats.y) < 3, seen ? `오차 ${Math.hypot((seen.x ?? 1e9) - A.stats.x, (seen.y ?? 1e9) - A.stats.y).toFixed(2)}타일` : '없음');
     check('청크 수신', A.stats.chunksReceived > 0, `${A.stats.chunksReceived}개`);
     // 같은 시드로 생성기를 직접 호출해 실제 기반(source='real')인지, 건물 수가 서버가 보낸 것과 같은지 확인
     process.env.SK_REAL_MAP = '1';

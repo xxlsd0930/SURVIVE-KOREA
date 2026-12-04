@@ -12,6 +12,10 @@ import { act } from '../actions';
 import { VEH, vehName } from '../game/vehicles';
 import type { SkillId } from '../../../shared/protocol';
 import { DisasterAlert, DisasterStatus, DisasterPanel, drawDisasters, pickDisaster, RISK_COLOR } from './Disasters';
+import { PartyPanel, TradePanel, JusticePanel, PvpHud } from './Social';
+import { IntroOverlay, BriefPanel, ObjectiveTracker, BossHud, EndingOverlay } from './Final';
+import { drawFinalMapMarker } from '../game/final';
+import type { MapPlayer } from '../../../shared/protocol';
 
 const fmt = (sec: number) => { const s = Math.max(0, Math.floor(sec)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const dayLabel = (d: number) => (d < 0.22 || d > 0.8 ? '밤' : d < 0.3 ? '새벽' : d < 0.7 ? '낮' : '저녁');
@@ -21,6 +25,8 @@ export function GameScreen() {
   const s = useSel(st => ({
     gsVer: st.gsVer, screen: st.screen, death: st.death, alive: st.alive, respawnPicking: st.respawnPicking, mode: st.room?.mode, inVeh: !!st.self?.vehicle,
     invOpen: st.invOpen, hasBox: !!st.box, craftOpen: st.craftOpen, vehMenu: st.vehMenu, showMap: st.showMap, menuOpen: st.menuOpen, showDebug: st.showDebug,
+    showParty: st.showParty, showJustice: st.showJustice, trading: !!st.social?.trade,
+    intro: st.intro, outcome: !!st.outcome,
   }));
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -48,13 +54,22 @@ export function GameScreen() {
           {s.hasBox && <BoxPanel />}
           {s.craftOpen && <CraftPanel />}
           {s.vehMenu != null && <VehicleMenu id={s.vehMenu} />}
+          <PvpHud />
+          {s.showParty && <PartyPanel />}
+          {s.showJustice && <JusticePanel />}
+          {s.trading && <TradePanel />}
           {s.death && !s.alive && <DeathScreen />}
           <DisasterAlert />
+          <ObjectiveTracker />
+          <BossHud />
+          <BriefPanel />
           {s.showMap && <FullMap />}
           {s.menuOpen && <EscMenu />}
           {s.showDebug && <DebugOverlay />}
         </>
       )}
+      {s.intro && !s.outcome && <IntroOverlay />}
+      <EndingOverlay />
       <Toast />
     </div>
   );
@@ -86,7 +101,8 @@ function StatusPanel() {
       </div>
       <div style={{ fontSize: 16, fontWeight: 800 }}>{s.hud.place || '—'}</div>
       <div style={{ color: '#8b8b84', fontFamily: 'monospace', fontSize: 11 }}>X {s.hud.x.toFixed(1)} · Y {s.hud.y.toFixed(1)}</div>
-      {s.hud.protect > 0 && <div style={{ color: '#9cc8ff', marginTop: 2, fontSize: 12 }}>🛡 출생 보호 {Math.ceil(s.hud.protect)}초 <span style={{ color: '#777' }}>(PvP는 Phase 4)</span></div>}
+      {s.hud.protect > 0 && <div data-testid="protect" style={{ color: '#9cc8ff', marginTop: 2, fontSize: 12 }}>🛡 출생 보호 {Math.ceil(s.hud.protect)}초 <span style={{ color: '#8b8b84' }}>{s.social?.flags.pvp ? '— 공격·피격 모두 불가' : ''}</span></div>}
+      {s.mapPlayers.some(p => p.me && p.red) && <div style={{ color: '#ff4a3a', fontSize: 12, fontWeight: 700 }}>☠ 영구 악명 (빨간 닉네임)</div>}
       {st ? (
         <div style={{ marginTop: 8 }}>
           <Bar label="체력" v={st.hp} max={st.maxHp} color="#c8403a" warn={st.hp < st.maxHp * 0.3} />
@@ -163,11 +179,17 @@ function Minimap() {
           local.t = now; local.x = p.x; local.y = p.y;
         }
         g.drawImage(local.c, (local.x - p.x) * sc, (local.y - p.y) * sc);
+        // Phase 4: 정확 좌표가 온 사람(파티원)만 점으로. 일반 생존자는 좌표가 오지 않는다. 수배자는 최근 확인 구역(점선 사각형)
         for (const mp of getState().mapPlayers) {
-          if (mp.id === e.meId) continue;
+          if (mp.id === e.meId || mp.me) continue;
+          if (mp.wz) {
+            const zx = (mp.wz.x - mp.wz.r - p.x) * sc + S / 2, zy = (mp.wz.y - mp.wz.r - p.y) * sc + S / 2, zw = mp.wz.r * 2 * sc;
+            if (zx + zw >= 0 && zy + zw >= 0 && zx <= S && zy <= S) { g.strokeStyle = '#ff4a3a'; g.setLineDash([3, 3]); g.strokeRect(zx, zy, zw, zw); g.setLineDash([]); }
+          }
+          if (mp.x == null || mp.y == null) continue;
           const x = (mp.x - p.x) * sc + S / 2, y = (mp.y - p.y) * sc + S / 2;
           if (x < 0 || y < 0 || x > S || y > S) continue;
-          g.fillStyle = '#6fbf5f'; g.fillRect(x - 2, y - 2, 4, 4);
+          g.fillStyle = mp.pt ? '#7fd8ff' : '#6fbf5f'; g.fillRect(x - 2.5, y - 2.5, 5, 5);
         }
         // Phase 3 NPC: 적대 빨강·우호 하늘색 (시야 반경 안에서 받은 것만)
         for (const n of e.npcs.values()) {
@@ -176,7 +198,7 @@ function Minimap() {
           if (x < 0 || y < 0 || x > S || y > S) continue;
           g.fillStyle = HOSTILE_NPC.has(n.s) ? (n.s === 'monster' ? '#c070ff' : '#e04a3a') : '#7fd0ff'; g.fillRect(x - 1.5, y - 1.5, 3, 3);
         }
-        for (const o of e.others.values()) { g.fillStyle = '#6fbf5f'; g.fillRect((o.x - p.x) * sc + S / 2 - 2, (o.y - p.y) * sc + S / 2 - 2, 4, 4); }
+        for (const o of e.others.values()) { g.fillStyle = o.nt ? '#ff4a3a' : o.pt ? '#7fd8ff' : '#6fbf5f'; g.fillRect((o.x - p.x) * sc + S / 2 - 2, (o.y - p.y) * sc + S / 2 - 2, 4, 4); }
         // 발견한 차량
         // 발견한 차량: 가까운 12대만 작은 마름모로 (미니맵이 점으로 뒤덮이지 않게)
         const near = [...e.discovered.values()].map(v => ({ v, d: Math.hypot(v.x - p.x, v.y - p.y) })).filter(o => o.d < span * 0.7).sort((a, b) => a.d - b.d).slice(0, 12);
@@ -445,11 +467,19 @@ function FullMap() {
         }
         for (const mp of s.mapPlayers) {
           const me = mp.id === e.meId || mp.me;
+          if (mp.wz) { // 수배자: 최근 확인 구역 (정확 좌표 아님)
+            const zx = ox + (mp.wz.x - mp.wz.r) * sc, zy = oy + (mp.wz.y - mp.wz.r) * sc, zw = mp.wz.r * 2 * sc;
+            g.strokeStyle = '#ff4a3a'; g.lineWidth = 2; g.setLineDash([4, 3]); g.strokeRect(zx, zy, Math.max(6, zw), Math.max(6, zw)); g.setLineDash([]);
+            g.fillStyle = '#ff6a5a'; g.fillText(`[수배] ${mp.n}`, zx + Math.max(6, zw) + 3, zy + 10);
+          }
+          if (mp.x == null || mp.y == null) continue; // 일반 생존자: 닉네임·도시만 (오른쪽 목록)
           const x = ox + mp.x * sc, y = oy + mp.y * sc;
-          g.fillStyle = me ? '#4aa3ff' : '#6fbf5f';
+          g.fillStyle = me ? '#4aa3ff' : mp.pt ? '#7fd8ff' : '#6fbf5f';
           g.beginPath(); g.arc(x, y, me ? 6 : 4, 0, Math.PI * 2); g.fill();
-          g.fillStyle = '#fff'; g.fillText(mp.n, x + 7, y + 4);
+          g.fillStyle = mp.red ? '#ff4a3a' : '#fff'; g.fillText(mp.n, x + 7, y + 4);
         }
+        const fi = getState().finalInfo;
+        if (fi) drawFinalMapMarker(g, (x, y) => [ox + x * sc, oy + y * sc], sc, now, fi, getState().final);
         const wp = getState().waypoint;
         if (wp) { const x = ox + wp.x * sc, y = oy + wp.y * sc; g.strokeStyle = '#5ac8ff'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 7 + Math.sin(now / 200) * 2, 0, Math.PI * 2); g.stroke(); g.fillStyle = '#5ac8ff'; g.fillText('목적지', x + 10, y + 4); }
         for (const v of e.discovered.values()) { g.fillStyle = '#e8c860'; g.fillRect(ox + v.x * sc - 2, oy + v.y * sc - 1.5, 4, 3); }
@@ -481,20 +511,33 @@ function FullMap() {
       <div style={{ flex: 1, position: 'relative', minWidth: 0 }}><canvas ref={ref} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', cursor: 'crosshair' }} onClick={e => setWp(e, false)} onContextMenu={e => setWp(e, true)} /></div>
       <div style={{ width: 300, padding: 16, borderLeft: '1px solid #333', fontSize: 13, overflowY: 'auto' }}>
         <div style={{ fontSize: 18, fontWeight: 800, marginBottom: 10 }}>전국 생존자 지도</div>
-        <div><span style={{ color: '#4aa3ff' }}>●</span> 나 · <span style={{ color: '#6fbf5f' }}>●</span> 생존자 · <span style={{ color: '#e8c860' }}>■</span> 발견한 차량 · <span style={{ color: '#5ac8ff' }}>○</span> 목적지</div>
+        <div><span style={{ color: '#4aa3ff' }}>●</span> 나 · <span style={{ color: '#7fd8ff' }}>●</span> 파티원 · <span style={{ color: '#ff4a3a' }}>▭</span> 수배자 최근 확인 구역 · <span style={{ color: '#e8c860' }}>■</span> 발견한 차량 · <span style={{ color: '#5ac8ff' }}>○</span> 목적지</div>
+        {s.mapComms && <div data-testid="map-comms" style={{ marginTop: 6, color: '#ff8a6a', fontWeight: 700 }}>통신망 마비 — 내 위치만 표시됩니다 (파티·생존자·수배 위치 끊김)</div>}
         <div style={{ marginTop: 6, fontSize: 12, color: '#c9c5b6' }}>지도 클릭: 웨이포인트 지정 · 우클릭: 해제 · 재난 아이콘 클릭: 상세</div>
         <div style={{ marginTop: 4, fontSize: 12, color: '#c9c5b6' }}>재난 칸: <span style={{ color: '#3c96e6' }}>■</span> 침수 <span style={{ color: '#ff641e' }}>■</span> 화재 <span style={{ color: '#ff2828' }}>■</span> 도로 차단 <span style={{ color: '#968264' }}>■</span> 손상 · 점선 원: 예고</div>
         <DisasterPanel selected={selD} onSelect={setSelD} />
         <div style={{ marginTop: 10, color: '#8b8b84', lineHeight: 1.6 }}>
-          파티원·악명·구호물자·보스 위치: <span style={{ color: '#c2a060' }}>Phase 4~5 예정</span><br />
-          게임 내 좌표와 닉네임만 사용합니다.
+          공개 범위: 파티원은 정확한 위치, 다른 생존자는 닉네임과 도시, 수배자는 최근 확인 구역(30초 갱신)만 표시됩니다.<br />
+          구호물자·보스 위치: <span style={{ color: '#c2a060' }}>Phase 5 예정</span>
         </div>
-        <div style={{ marginTop: 12 }}>
-          {s.mapPlayers.map(m => <div key={m.id}>{m.n}</div>)}
+        <div data-testid="map-list" style={{ marginTop: 12 }}>
+          {s.mapPlayers.map(m => <MapRow key={m.id} m={m} />)}
         </div>
         <div style={{ marginTop: 10, fontSize: 11, color: '#8b8b84', maxWidth: 520 }}>{session.gs?.attribution}</div>
         <button className="btn" style={{ marginTop: 16 }} onClick={() => setState({ showMap: false })}>닫기 (M)</button>
       </div>
+    </div>
+  );
+}
+
+function MapRow({ m }: { m: MapPlayer }) {
+  const now = serverNow();
+  return (
+    <div data-testid="map-row" style={{ color: m.red ? '#ff4a3a' : m.pt ? '#7fd8ff' : m.me ? '#4aa3ff' : undefined }}>
+      {m.me ? '● ' : m.pt ? '◆ ' : ''}{m.n}
+      <span style={{ color: '#8b8b84', fontSize: 12 }}>
+        {m.me ? ' (나)' : m.pt ? (m.dead ? ' · 파티원 사망' : m.x == null ? ' · 파티원(접속 끊김)' : ' · 파티원') : m.wz ? ` · 수배 — 최근 확인 ${Math.max(0, Math.round(now - m.wz.at))}초 전` : m.city ? ` · ${m.city}` : ' · 지역 밖'}
+      </span>
     </div>
   );
 }
@@ -531,6 +574,7 @@ function DebugOverlay() {
       청크 {d?.chunks} · 지면 캐시 {d?.canvases}장 ({f1(d?.canvasMB)}MB) · 정적 캐시 {d?.staticChunks}청크/{d?.staticItems}개<br />
       렌더 오브젝트 {d?.renderObjs} · 잔해 {d?.wrecks} · 차량 {d?.vehicles} · 엔티티 {d?.objs} · 주변 플레이어 {d?.others}<br />
       예측 오차 {d?.err.toFixed(3)} 타일 · 미확인 입력 {d?.pending} · 속도배율 {d?.sm?.toFixed(2)} · 달리기 {d?.cr ? 'O' : 'X'}<br />
+      {ns.p3?.p5BossMs != null && <>최종 목표: 단계 {getState().final?.stage ?? '-'} · 보스 {ns.p3.p5Phase ? `${ns.p3.p5Phase}단계` : '-'} · 처리 {ns.p3.p5BossMs.toFixed(2)}ms · 공격 {ns.p3.p5Attacks} · 예고 {ns.p3.p5Hazards} · 소환체 {ns.p3.p5Summons} · 구역 인원 {ns.p3.p5InZone} · 조작 중 {ns.p3.p5Devices} · 방어막 차단 {ns.p3.p5Blocked} · 휴전 차단 {ns.p3.p5Truce}<br /></>}
       {ns.p3 ? <>서버 P3: 활성 청크 {ns.p3.hotChunks}+{ns.p3.warmChunks} · 소음 {ns.p3.noises} · 활성 갱신 {ns.p3.activeMs.toFixed(2)}ms<br />
         재난 {ns.p3.disasters ?? '-'} (누적 {ns.p3.disastersTotal ?? '-'}, 연쇄 {ns.p3.chains ?? 0}/차단 {ns.p3.chainsBlocked ?? 0}) · 처리 {(ns.p3.disasterMs ?? 0).toFixed(2)}ms · 침수 {ns.p3.floodTiles ?? 0} · 화재 {ns.p3.fireTiles ?? 0} · 도로 차단 {ns.p3.roadBlocks ?? 0} · 영구 손상 {ns.p3.permTiles ?? 0}<br />
         NPC {ns.p3.npcs ?? '-'} (적대 {ns.p3.hostile ?? 0}·우호 {ns.p3.friendly ?? 0}) · 처리 {(ns.p3.npcMs ?? 0).toFixed(2)}ms · 판단 {ns.p3.npcThinks ?? 0}/틱 · 경로 {ns.p3.pathReq ?? 0}건 {(ns.p3.pathMs ?? 0).toFixed(2)}ms · 실패 {ns.p3.pathFail ?? 0} · 처치 {ns.p3.npcKilled ?? 0} · 화면 NPC {session.engine?.npcs.size ?? 0}</> : '서버 P3: -'}

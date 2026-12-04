@@ -12,6 +12,7 @@
     { "id": "survivor", "name": "생존자",       "ai": "survivor", "hp": 60,  "speed": 2.6, "sight": 8, "kind": "n", "drops": [] },
     { "id": "merchant", "name": "상인",         "ai": "merchant", "hp": 80,  "speed": 0,   "sight": 6, "kind": "n", "drops": [] },
     { "id": "medic",    "name": "의료진",       "ai": "medic",    "hp": 60,  "speed": 2.2, "sight": 6, "kind": "n", "drops": [] },
-    { "id": "rescuer",  "name": "구조대원",     "ai": "rescuer",  "hp": 90,  "speed": 2.8, "sight": 8, "kind": "n", "drops": [] }
+    { "id": "rescuer",  "name": "구조대원",     "ai": "rescuer",  "hp": 90,  "speed": 2.8, "sight": 8, "kind": "n", "drops": [] },
+    { "id": "zero", "name": "재앙의 근원: 제로", "ai": "boss", "hp": 2600, "speed": 1.6, "sight": 40, "kind": "z", "hostile": true, "radius": 1.05, "drops": [], "_note": "Phase 5 최종 보스. 능력치·공격은 data/phase5.json (FinalSim). 세션당 1개체" }
   ]
 }

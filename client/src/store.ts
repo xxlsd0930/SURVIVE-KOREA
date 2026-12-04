@@ -1,7 +1,7 @@
 // 아주 작은 전역 상태 저장소 (React useSyncExternalStore 로 구독)
 import type { DisasterView, NewsItem } from '../../shared/disaster';
 import { useSyncExternalStore, useRef } from 'react';
-import type { Profile, RoomInfo, LobbyPlayer, MapPlayer, SelfState, BoxView, Stats, DeathInfo } from '../../shared/protocol';
+import type { Profile, RoomInfo, LobbyPlayer, MapPlayer, SelfState, BoxView, Stats, DeathInfo, SocialState, JusticeState, FinalState, FinalInfo, MatchResult } from '../../shared/protocol';
 
 export type Screen = 'name' | 'menu' | 'browser' | 'friends' | 'lobby' | 'region' | 'game' | 'howto' | 'settings' | 'credits' | 'ended';
 
@@ -51,6 +51,22 @@ export interface AppState {
   serverClock: { t: number; at: number }; // 서버 시간 동기화 (snap.time, 수신 시각)
   dataVer: number; // 정적 데이터(/data) 로드 완료 표시 — 선택자 구독 갱신용
   gsVer: number; // gameStart 수신 횟수 (재접속 포함) — 게임 화면이 엔진을 새로 만드는 기준
+  // ---- Phase 4 ----
+  social: SocialState | null; // 파티·거래·정당방위·출생 보호 (서버 'social')
+  socialAt: number; // 수신 시각(performance.now) — 남은 초 보간
+  justice: JusticeState | null; // C 화면
+  showParty: boolean; // P
+  showJustice: boolean; // C
+  mapComms: boolean; // 서버 지도 메시지의 통신망 마비 표시
+  // ---- Phase 5 ----
+  sessionId: string | null;
+  finalInfo: FinalInfo | null; // 통제센터 고정 시설 (gameStart)
+  final: FinalState | null; // 최종 목표 상태 (서버 'final')
+  outcome: MatchResult | null; // 승패 확정 결과 (서버 'outcome' — 재접속 시 같은 값 재전송)
+  /** 접속 안내 순서: 오프닝 뉴스 → 경고 → 목표 안내 (세션당 1회, 건너뛰기 가능). null = 닫힘 */
+  intro: 'news' | 'warn' | 'brief' | null;
+  showBrief: boolean; // J 목표 안내 다시 보기
+  endingDone: boolean; // 엔딩 연출을 보았거나 건너뜀 → 결과 화면
 }
 
 let state: AppState = {
@@ -61,6 +77,8 @@ let state: AppState = {
   showMap: false, showDebug: false, chatOpen: false, menuOpen: false,
   self: null, box: null, stats: null, alive: true, death: null, respawnPicking: false, invOpen: false, craftOpen: false, vehMenu: null,
   waypoint: null, prompt: null, vehSpeed: 0, serverClock: { t: 0, at: 0 }, dataVer: 0, gsVer: 0,
+  social: null, socialAt: 0, justice: null, showParty: false, showJustice: false, mapComms: false,
+  sessionId: null, finalInfo: null, final: null, outcome: null, intro: null, showBrief: false, endingDone: false,
 };
 /** 현재 서버 시간(초) 추정 */
 export function serverNow(): number { const c = state.serverClock; return c.t + (performance.now() - c.at) / 1000; }

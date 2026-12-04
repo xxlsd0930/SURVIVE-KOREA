@@ -7,6 +7,7 @@ import { ROOT_DIR, DATA_DIR, validateData } from './data';
 import { MatchManager } from './match/MatchManager';
 import { NetworkManager } from './net/NetworkManager';
 import { PersistenceManager } from './persistence/PersistenceManager';
+import { p4Summary } from './social/config';
 import { MAX_MSG_BYTES } from './net/validate';
 import { netBytes } from './match/TickStats';
 let lastCpu: { u: NodeJS.CpuUsage; t: number } | null = null;
@@ -17,7 +18,7 @@ const PORT = Number(process.env.PORT ?? 8080);
 const HOST = process.env.HOST || '127.0.0.1';
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 const DB_FILE = process.env.DB_FILE || path.join(ROOT_DIR, 'var', 'survive.db');
-const DATA_WHITELIST = new Set(['regions.json', 'geo.json', 'items.json', 'professions.json', 'npcs.json']); // balance.json 은 비공개
+const DATA_WHITELIST = new Set(['regions.json', 'geo.json', 'items.json', 'professions.json', 'npcs.json', 'story.json']); // balance.json·phase5.json 은 비공개
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.map': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg',
@@ -28,7 +29,10 @@ const dataErrors = validateData();
 if (dataErrors.length) console.warn('[data] 설정 데이터 경고:', dataErrors);
 
 const db = new PersistenceManager(DB_FILE);
-const match = new MatchManager();
+// Phase 4: 이전 실행의 방은 사라졌으므로 진행 중 수배·열린 계약을 닫는다 (영구 악명·범죄 기록·지급은 유지)
+{ const st = db.closeStale('server_restart', Date.now()); console.log(`[db] ${DB_FILE.replace(/^.*[\\/]/, '')} 스키마 v${db.schemaVersion()}${db.applied.length ? ` (이번 실행 적용: ${db.applied.join(',')})` : ''}, 이전 수배 정리 ${st.wanted}건·계약 ${st.contracts}건`); }
+console.log(`[phase4] ${p4Summary()}`);
+const match = new MatchManager(db);
 const net = new NetworkManager(match, db);
 const startedAt = Date.now();
 

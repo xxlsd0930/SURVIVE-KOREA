@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import type { RoomInfo, RoomMode } from '../../shared/protocol';
 import { Room } from './Room';
 import type { Conn } from '../net/Conn';
+import type { PersistenceManager } from '../persistence/PersistenceManager';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 혼동 문자(0,O,1,I) 제외
 const MAX_ROOMS = Number(process.env.MAX_ROOMS) > 0 ? Number(process.env.MAX_ROOMS) : 12;
@@ -14,7 +15,7 @@ export class MatchManager {
   private byCode = new Map<string, Room>();
   private cleanupTimer: NodeJS.Timeout;
 
-  constructor() {
+  constructor(private db: PersistenceManager | null = null) {
     this.cleanupTimer = setInterval(() => this.cleanup(), 10_000);
   }
 
@@ -27,7 +28,7 @@ export class MatchManager {
   /** 대기 중인 공개 방에 참가, 없으면 새로 만든다 */
   quickMatch(conn: Conn): string | null {
     const cands = [...this.rooms.values()]
-      .filter(r => r.isPublic && r.mode === 'multi' && (r.phase === 'lobby' || r.phase === 'generating') && r.connectedCount() < r.max)
+      .filter(r => r.isPublic && r.mode === 'multi' && (r.phase === 'lobby' || r.phase === 'generating') && r.slotsUsed() < r.max)
       .sort((a, b) => b.connectedCount() - a.connectedCount());
     if (cands.length) return this.join(conn, cands[0]);
     return this.create(conn, `${conn.profile!.name}의 서버`, 'multi', true);
@@ -39,7 +40,7 @@ export class MatchManager {
     const pub = mode === 'multi' ? isPublic : false;
     // 테스트·재현용 고정 시드 (SK_SEED=12345). 일반 실행에서는 설정하지 않으며 방마다 무작위 시드
     const fixedSeed = Number(process.env.SK_SEED);
-    const room = new Room({ id: crypto.randomUUID().slice(0, 8), name, mode, isPublic: pub, code: this.newCode(), ...(Number.isInteger(fixedSeed) && fixedSeed > 0 ? { seed: fixedSeed } : {}) });
+    const room = new Room({ id: crypto.randomUUID().slice(0, 8), name, mode, isPublic: pub, code: this.newCode(), db: this.db, ...(Number.isInteger(fixedSeed) && fixedSeed > 0 ? { seed: fixedSeed } : {}) });
     this.rooms.set(room.id, room);
     this.byCode.set(room.code, room);
     room.start();

@@ -23,7 +23,9 @@ export function createCharacter(core: SimCore, pid: number, name: string, prof: 
     lastHitAt: -999, spawnedAt: now, protectUntil: now + BAL.respawn.protectSec, region,
     respawnAt: null, death: null, status: [], dirty: true, lastSelfAt: -999, lastVehSelfAt: -999,
     acc: { run: 0, walk: 0, drive: 0 }, attackReadyAt: 0,
+    life: 0, bleedBy: null, pvpAt: -999,
   };
+  c.life = (core.lifeSeq.get(pid) ?? 0) + 1; core.lifeSeq.set(pid, c.life);
   c.hp = maxHp(c);
   c.stamina = maxStamina(c);
   fitSlots(c);

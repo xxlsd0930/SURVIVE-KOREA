@@ -2,11 +2,13 @@
 import type { DamageCause, ProfessionId, ItemStack, SkillId } from '../../shared/protocol';
 import { REGIONS } from '../data';
 import { BAL, PROFESSIONS, SKILLS } from './config';
-import { SimCore, Character, CAUSE_TEXT } from './core';
+import { SimCore, Character, CAUSE_TEXT, KillRef } from './core';
 import { createCharacter } from './ProfessionSystem';
 import { createDrop } from './LootSystem';
 import { leaveSeat } from './VehicleSystem';
 import { equipFirstWeapon } from './EquipmentSystem';
+import { bodyCircles, type VehiclePhysDef } from '../../shared/vehicle';
+import { PLAYER_RADIUS } from '../../shared/constants';
 
 export function canSpawn(core: SimCore, pid: number): { ok: boolean; waitSec?: number } {
   const c = core.chars.get(pid);
@@ -23,8 +25,14 @@ export function spawn(core: SimCore, pid: number, name: string, region: string, 
   const cs = canSpawn(core, pid);
   if (!cs.ok) return { ok: false, msg: cs.waitSec ? `재출생 대기 중 (${cs.waitSec}초)` : '이미 출생했습니다' };
   const avoid = [...core.chars.values()].filter(o => o.alive && o.pid !== pid).map(o => ({ x: o.x, y: o.y }));
-  const p = core.world.spawnPoint(region, avoid);
+  // 차량 위 출생 방지 (Phase 4 중 발견된 기존 버그: e2e_p2 에서 B 가 주차된 승용차 위에 출생 → 걸을 수 없음)
+  const vs = [...core.vehicles.values()];
+  const onVehicle = (x: number, y: number) => vs.some(v => Math.hypot(v.st.x - x, v.st.y - y) < 6 && bodyCircles(v.def as unknown as VehiclePhysDef, v.st.x, v.st.y, v.st.a).some(b => Math.hypot(b.x - x, b.y - y) < b.r + PLAYER_RADIUS + 0.1));
+  // Phase 5: 최종 전투 구역(통제센터 단지)과 그 주변에서는 출생·재출생 불가 (재출생으로 최종 목표에 순간이동하는 것 방지)
+  const blocked = (x: number, y: number) => onVehicle(x, y) || !!core.spawnBlocked?.(x, y);
+  const p = core.world.spawnPoint(region, avoid, Math.random, blocked);
   if (!p) return { ok: false, msg: '출생 지점을 찾지 못했습니다' };
+  if (core.spawnBlocked?.(p.x, p.y)) return { ok: false, msg: '최종 전투 구역 근처에는 출생할 수 없습니다 — 다른 출생점이 없습니다' };
   const c = createCharacter(core, pid, name, prof, p.x, p.y, region);
   equipFirstWeapon(core, c);
   core.chars.set(pid, c);
@@ -32,9 +40,10 @@ export function spawn(core: SimCore, pid: number, name: string, region: string, 
 }
 
 /** 사망 처리 — alive 플래그로 멱등. 소지품·장비는 전부 '유품' 드롭으로 옮긴다(복사하지 않음). */
-export function die(core: SimCore, c: Character, cause: DamageCause) {
+export function die(core: SimCore, c: Character, cause: DamageCause, killer: KillRef | null = null) {
   if (!c.alive) return;
   c.alive = false;
+  c.bleedBy = null;
   c.hp = 0;
   c.job = null;
   if (c.openBox) { c.openBox = null; c.boxClosedPending = true; }
@@ -56,4 +65,6 @@ export function die(core: SimCore, c: Character, cause: DamageCause) {
   core.markDirty(c);
   core.fx(c.x, c.y, 'death', { id: c.pid });
   core.emit(c.pid, { t: "death", info: c.death, respawnAt: c.respawnAt! });
+  // Phase 4: 사망·유품·처치는 여기서 정확히 한 번 (alive 가드 안)
+  core.pvp?.onDeath(c, cause, killer);
 }

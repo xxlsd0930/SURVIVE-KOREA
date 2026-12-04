@@ -1,0 +1,36 @@
+{
+  "_comment": "Phase 4 규칙 값 (PvP·정당방위·악명·현상금·파티·거래·지도 공개). 서버 전용 — /data 공개 목록에 없음. 시간 단위는 초(게임 서버 경과 시간).",
+  "pvp": {
+    "selfDefenseSec": 45,
+    "combatLockSec": 15,
+    "partyLeaveGraceSec": 30,
+    "pvpBleedChance": 0.25,
+    "pvpBleedRate": 0.35,
+    "bleedAttributionSec": 120,
+    "npcPriority": true
+  },
+  "wanted": {
+    "durationSec": 600,
+    "zoneUpdateSec": 30,
+    "zoneCell": 64
+  },
+  "bounty": {
+    "contractSec": 600,
+    "reward": 100,
+    "pairPayoutsPer24h": 1
+  },
+  "party": {
+    "max": 4,
+    "inviteSec": 60
+  },
+  "trade": {
+    "range": 3,
+    "breakRange": 4.5,
+    "requestSec": 30,
+    "sessionSec": 180,
+    "maxOfferStacks": 8
+  },
+  "npcCollision": {
+    "contactGapSec": 3
+  }
+}

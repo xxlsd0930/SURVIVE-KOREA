@@ -158,9 +158,17 @@ async function sessionEndAndPractice(port: number) {
   const tStart = Date.now();
   check('연습 모드: 사용자 조작 없이 자동 시작', !!gs, `생성~시작 ${((tStart - t0) / 1000).toFixed(1)}s (사용자가 '시작'을 누를 여지 없음 — Design 문의사항)`);
   await p.spawn('busan');
+  // Phase 5: 제한시간(20초)에 패배가 확정되고(outcome), 엔딩 연출(phase5.json endingSec) 뒤 방이 끝난다(sessionEnd). SK_PHASE5=0 이면 바로 sessionEnd
+  const p5 = process.env.SK_PHASE5 !== '0';
+  const endingSec = p5 ? JSON.parse(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'data', 'phase5.json'), 'utf8')).timeline.endingSec : 0;
+  if (p5) {
+    const oc: any = await p.waitFor(m => m.t === 'outcome', 40000, 'outcome').catch(e => ({ err: e.message }));
+    const elo = (Date.now() - tStart) / 1000;
+    check('세션 시간 종료(SESSION_SEC=20으로 단축) → 패배 확정', oc.t === 'outcome' && oc.r?.outcome === 'defeat' && elo > 17 && elo < 25, `${elo.toFixed(1)}s 후 outcome=${oc.r?.outcome} ${oc.r?.reason || oc.err}`);
+  }
   const end: any = await p.waitFor(m => m.t === 'sessionEnd', 40000, 'sessionEnd').catch(e => ({ err: e.message }));
   const el = (Date.now() - tStart) / 1000;
-  check('세션 시간 종료(SESSION_SEC=20으로 단축)', end.t === 'sessionEnd' && el > 17 && el < 25, `${el.toFixed(1)}s 후 sessionEnd: ${end.reason || end.err}`);
+  check('세션 시간 종료(SESSION_SEC=20으로 단축)' + (p5 ? ` + 엔딩 ${endingSec}초 뒤 방 종료` : ''), end.t === 'sessionEnd' && el > 17 + endingSec && el < 25 + endingSec, `${el.toFixed(1)}s 후 sessionEnd: ${end.reason || end.err}`);
   // 종료 후 입력이 무시되고 서버가 살아 있는지
   p.input(1, 0);
   await sleep(300);

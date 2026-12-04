@@ -17,6 +17,16 @@ export interface ItemDef {
 export interface RecipeDef { id: string; name: string; kind?: string; in: { id: string; q: number }[]; out: { id: string; q: number } | null; time?: number; disabled?: boolean; reason?: string }
 export interface ProfDef { id: string; name: string; desc: string; perks: string[]; start: string[]; color: string }
 
+/** Phase 5 data/story.json */
+export interface Story {
+  opening: { tag: string; headline: string; body: string[]; newsLine: string };
+  warnings: { tag: string; lines: string[] };
+  briefing: { title: string; summary: string; steps: { id: string; title: string; text: string }[]; practiceNote: string; smallNote: string; cautions: string[]; controls: string };
+  alerts: Record<string, string>;
+  achievements: Record<string, { name: string; desc: string }>;
+  awards: Record<string, string>;
+}
+
 export const data = {
   regions: [] as RegionDef[],
   geo: null as GeoData | null,
@@ -27,6 +37,8 @@ export const data = {
   profFromServer: false,
   /** Phase 3 NPC 이름 (data/npcs.json) */
   npcNames: { zombie: '감염자', runner: '질주 감염자', brute: '변이 감염자', raider: '약탈자', armed: '무장 집단원', rioter: '폭도', monster: '정체불명의 괴생명체', civilian: '시민', survivor: '생존자', merchant: '상인', medic: '의료진', rescuer: '구조대원' } as Record<string, string>,
+  /** Phase 5 게임 내 서사 문구 (data/story.json — 오프닝 뉴스·경고·목표 안내·경보·업적 이름) */
+  story: null as Story | null,
   loaded: false,
 };
 
@@ -75,6 +87,7 @@ export async function loadData() {
   try { data.regions = (await get('regions.json')).regions; } catch { data.regions = []; }
   try { data.geo = await get('geo.json'); } catch { data.geo = null; }
   try { for (const n of (await get('npcs.json')).npcs) data.npcNames[n.id] = n.name; } catch { /* 기본 이름표 사용 */ }
+  try { data.story = await get('story.json'); } catch { data.story = null; }
   try {
     const it = await get('items.json');
     for (const i of it.items) { data.itemNames[i.id] = i.name; data.items[i.id] = i; }

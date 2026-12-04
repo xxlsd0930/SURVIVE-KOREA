@@ -76,7 +76,17 @@ async def until(pg, expr, timeout=30, step=0.25):
         await pg.wait_for_timeout(int(step * 1000))
     return None
 
+async def dismiss_intro(pg):
+    """Phase 5: 게임 시작 시 뜨는 접속 안내(오프닝 뉴스·경고·목표)를 실제 사용자처럼 '건너뛰기' 로 닫는다 (세션당 1회)"""
+    for _ in range(12):
+        if await pg.evaluate("!!document.querySelector('[data-testid=intro]')"):
+            await pg.click('[data-testid=intro-skip]'); await pg.wait_for_timeout(250); return True
+        if await pg.evaluate("window.__SK && window.__SK.state.inGame && window.__SK.state.intro === null && !!window.__SK.state.sessionId"): return False
+        await pg.wait_for_timeout(250)
+    return False
+
 async def pick_region(pg, region_id):
+    await dismiss_intro(pg)
     regions = json.loads(urllib.request.urlopen(URL + 'data/regions.json').read())['regions']
     r = next(r for r in regions if r['id'] == region_id)
     box = await pg.evaluate("""() => { const c = [...document.querySelectorAll('canvas')].find(c => c.style.cursor === 'pointer') || document.querySelector('canvas'); const b = c.getBoundingClientRect(); return {x:b.left, y:b.top, w:c.clientWidth, h:c.clientHeight}; }""")
@@ -600,6 +610,9 @@ async def main():
                 check('승객(B) 입력으로 차량 제어 불가', abs(spd) < 0.3, f'속도 {spd:.2f}')
                 # 서울 방향 실제 운전 30초
                 seoul = next(r for r in dj if r['id'] == 'seoul')
+                # 진단(판정과 무관): 주행 전 A 서버 상태 — 앞 구간 피해 누적으로 주행 중 사망하는지 확인용
+                preA = await A.evaluate("__qaDbg('qaMe')"); stA = await A.evaluate("__SK.state.stats")
+                note(f"동승 주행 전 A: 체력 {preA and preA.get('hp')} 생존 {preA and preA.get('alive')} 감염 {stA and stA.get('infection')} 출혈 {stA and stA.get('bleed')}")
                 d2disp, d2 = await drive_route(A, 30, (lon_x(seoul['lon']), lat_y(seoul['lat'])), 'AB_daejeon_30s')
                 await A.wait_for_timeout(1200)
                 va = await A.evaluate(f"__SK.vehicles.find(v=>v.id==={vid2})"); vb = await B.evaluate(f"__SK.vehicles.find(v=>v.id==={vid2})")
@@ -609,9 +622,15 @@ async def main():
                 check('함께 서울 방향 실제 운전 30초', d2 > 30, f'주행 {d2:.1f}타일(직선 변위 {d2disp:.1f})')
                 check('두 브라우저의 차량 위치 일치', ea2 < 0.5, f'오차 {ea2:.3f}')
                 check('운전자·승객 캐릭터 서버 위치 일치(같은 차)', ec < 0.5, f'오차 {ec:.3f}')
-                occA = await A.evaluate("JSON.stringify(__SK.vehicle.occupants.map(o=>[o.name,o.seat]).sort())")
-                occB = await B.evaluate("JSON.stringify(__SK.vehicle.occupants.map(o=>[o.name,o.seat]).sort())")
-                check('탑승 상태(탑승자·좌석) 양쪽 일치', occA == occB and 'QA의사' in occA, occA)
+                if d2 <= 30 or ec >= 0.5:
+                    postA = await A.evaluate("__qaDbg('qaMe')")
+                    note(f"동승 주행 실패 진단: A 서버 상태 {json.dumps(postA, ensure_ascii=False)[:160]}, 클라이언트 생존 {await A.evaluate('!!(__SK.self && __SK.self.alive)')}, 재출생 선택 {await A.evaluate('!!__SK.state.respawnPicking')}")
+                    await A.screenshot(path=os.path.join(OUT, 'fail_together_A.png')); await B.screenshot(path=os.path.join(OUT, 'fail_together_B.png'))
+                    note('실패 자료 저장: var/shots/fail_together_A.png / fail_together_B.png')
+                # 하차된 경우에도 예외로 중단하지 않고 판정을 남긴다 (판정 기준 그대로)
+                occA = await A.evaluate("__SK.vehicle ? JSON.stringify(__SK.vehicle.occupants.map(o=>[o.name,o.seat]).sort()) : null")
+                occB = await B.evaluate("__SK.vehicle ? JSON.stringify(__SK.vehicle.occupants.map(o=>[o.name,o.seat]).sort()) : null")
+                check('탑승 상태(탑승자·좌석) 양쪽 일치', bool(occA) and occA == occB and 'QA의사' in occA, occA)
                 hudA = await A.evaluate("__SK.hud"); stB = await B.evaluate("__SK.state.stats")
                 check('차량 HUD 속도·연료 표시 데이터', hudA and 'vehSpeed' in hudA, json.dumps(hudA, ensure_ascii=False)[:150])
                 await A.screenshot(path=os.path.join(OUT, 'qa2_07_A_together.png')); await B.screenshot(path=os.path.join(OUT, 'qa2_08_B_passenger.png'))

@@ -18,6 +18,9 @@ import { canSpawn as canSpawnFn, spawn as spawnFn } from './RespawnSystem';
 import { ITEMS } from '../data';
 import { DisasterManager } from '../disaster/DisasterManager';
 import { NpcManager } from '../npc/NpcManager';
+import { FinalSim } from '../final/FinalSim';
+import type { FinalMode } from '../final/config';
+import { treat } from './EquipmentSystem';
 
 export interface SimInput { seq: number; mx: number; my: number; run: boolean; aim: number; thr?: number; steer?: number; brake?: boolean }
 export type { SimEvent };
@@ -34,8 +37,10 @@ export class GameSim {
   readonly disasters: DisasterManager | null = null;
   /** Phase 3 NPC (opts.npcs) */
   readonly npcs: NpcManager | null = null;
+  /** Phase 5 최종 목표 (opts.final — 통제센터가 있는 실제/절차 지도) */
+  readonly final: FinalSim | null = null;
 
-  constructor(world: SimWorld, opts: { seed: number; practice: boolean; now: () => number; disasters?: boolean; director?: boolean; npcs?: boolean; ambientNpcs?: boolean }) {
+  constructor(world: SimWorld, opts: { seed: number; practice: boolean; now: () => number; disasters?: boolean; director?: boolean; npcs?: boolean; ambientNpcs?: boolean; final?: FinalMode | null }) {
     this.core = new SimCore(world, opts.seed, opts.practice, opts.now);
     initContainers(this.core);
     this.vehicleInit = initVehicles(this.core);
@@ -53,6 +58,16 @@ export class GameSim {
         npcs.zoneZombie = (x, y) => dm.zoneAt(x, y).zombie;
         npcs.disasterAlive = id => dm.list.some(d => d.id === id && !d.ended);
         npcs.seoulBias = () => dm.director.step(this.core.now()).seoulBias ?? 1;
+      }
+    }
+    if (opts.final) {
+      const fin = new FinalSim(this.core, this.npcs, opts.final);
+      this.final = fin;
+      const dm = this.disasters;
+      if (dm) {
+        fin.disastersAt = (x, y) => dm.list.filter(d => d.started && !d.ended && Math.hypot(d.x - x, d.y - y) <= d.r).map(d => d.id);
+        // 최종 구역 개방 이후: 일반 재난이 통제센터 단지 타일을 바꾸지 않는다 (진입로·장치·버튼 접근성, 화재·침수 과밀 방지). 보스 공격 영역은 타일이 아닌 별도 상태
+        dm.mut.protect = (x, y) => fin.stage !== 'SURVIVAL' && fin.arena.inZone(x + 0.5, y + 0.5);
       }
     }
   }
@@ -144,6 +159,7 @@ export class GameSim {
     tickVehicles(core, dt);
     this.disasters?.tick();
     this.npcs?.tick(dt);
+    this.final?.tick(dt);
     for (const c of core.chars.values()) {
       if (!c.alive) continue;
       if (!c.gotInput || c.vehicle !== null) { c.moving = false; c.running = false; c.m = 0; }
@@ -177,6 +193,14 @@ export class GameSim {
     // Phase 3.5: 끊긴 캐릭터의 행동 거부 (네트워크 경로는 이미 막혀 있으나 시뮬레이션에서도 보장 — 끊김 직후 재요청·복제 방지)
     if (!c.connected) return { ok: false, msg: '연결이 끊긴 상태입니다' };
     if (!a || typeof a !== 'object') return { ok: false, msg: '잘못된 요청' };
+    // Phase 4: 거래 중 잠긴 물자는 장착·버리기·분할·소비·이동·트렁크 넣기 불가, 제작·주유·수리(재료 소모)는 거래 중 불가
+    const locked = core.tradeLocks?.(pid) ?? null;
+    if (locked) {
+      const u = (a as { uid?: unknown }).uid;
+      if (typeof u === 'number' && locked.has(u) && a.k !== 'setQuick') return { ok: false, msg: '거래에 올린 물건입니다 (거래 취소 후 사용)' };
+      if (a.k === 'move') { const t = c.inv[a.slot]; if (t && locked.has(t.uid)) return { ok: false, msg: '거래에 올린 물건이 있는 칸입니다' }; }
+      if (a.k === 'craft' || a.k === 'refuel' || a.k === 'repairVehicle') return { ok: false, msg: '거래 중에는 할 수 없습니다' };
+    }
     switch (a.k) {
       case 'search': return this.search(c, a.box);
       case 'closeBox': if (c.openBox) { c.openBox = null; c.boxClosedPending = true; } return { ok: true };
@@ -201,6 +225,10 @@ export class GameSim {
       case 'horn': return horn(core, c);
       case 'attack': return attack(core, c, a.aim);
       case 'talk': return this.npcs ? this.npcs.interact(c, a.npc) : { ok: false, msg: 'NPC 없음' };
+      // ---- Phase 5 ----
+      case 'device': return this.final ? this.final.handleDevice(c, a.id) : { ok: false, msg: '최종 목표가 없는 서버입니다' };
+      case 'button': return this.final ? this.final.handleButton(c) : { ok: false, msg: '최종 목표가 없는 서버입니다' };
+      case 'treat': return treat(core, c, a.target);
       default: return { ok: false, msg: '알 수 없는 행동' };
     }
   }
@@ -257,6 +285,7 @@ export class GameSim {
     const left = addStack(core, c, moving, slot);
     if (left > 0) boxAdd(b.items, { ...moving, uid: core.uid(), q: left }); // 이론상 0 (capacityFor 로 보장)
     b.bump();
+    if (ref.t === 'c' || ref.t === 'd') core.p5?.onLoot(c, n - left);
     return { ok: true };
   }
 
@@ -304,6 +333,10 @@ export class GameSim {
 
   // ================= Phase 3·4 인터페이스 =================
   damage(pid: number, amount: number, cause: DamageCause, attacker?: number) { const c = this.core.chars.get(pid); return c ? applyDamage(this.core, c, amount, cause, { attacker }) : 0; }
+  /** Phase 4: 캐릭터 직접 접근 (Room 의 Justice·Trade 가 같은 서버 시간·상태를 쓰도록) */
+  char(pid: number) { return this.core.chars.get(pid) ?? null; }
+  /** 출생 보호 남은 초 (방 서버 시간 — PvP 판정과 같은 시계). 사망·미출생은 0 */
+  protectLeft(pid: number) { const c = this.core.chars.get(pid); return c && c.alive ? Math.max(0, c.protectUntil - this.core.now()) : 0; }
   addInfection(pid: number, amount: number) { const c = this.core.chars.get(pid); if (c) addInfection(c, amount); }
   addBleed(pid: number, rate: number) { const c = this.core.chars.get(pid); if (c) addBleed(c, rate); }
 
@@ -399,6 +432,7 @@ export class GameSim {
       hotChunks: core.active.hotChunks, warmChunks: core.active.warmChunks, noises: core.noise.list.length, noisesEmitted: core.noise.emitted,
       activeMs: r2(p.activeMs), npcMs: r2(p.npcMs), npcThinks: p.npcThinks, pathReq: p.pathReq, pathMs: r2(p.pathMs), disasterMs: r2(p.disasterMs), mutatedTiles: p.mutatedTiles,
       ...(this.npcs ? (() => { const s = this.npcs!.stats2(); return { npcs: s.npcs, hostile: s.hostile, friendly: s.friendly, npcKilled: s.killed, npcDrops: s.drops, npcSpawned: s.spawned, npcDespawned: s.despawned, bites: s.bites, npcShots: s.shots, vehicleHits: s.vehicleHits, pathFail: s.pathFail }; })() : {}),
+      ...(this.final ? (() => { const f = this.final!; return { p5BossMs: r2(f.stats.bossMs), p5Attacks: f.stats.attacks, p5Hazards: f.hazards.length, p5Summons: f.summonsAlive(), p5InZone: f.view(false).inZone, p5Devices: f.devices.filter(d => d.holder !== null).length + f.buttonHolders.size, p5Phase: f.boss && !f.bossDead ? f.phase : 0, p5Blocked: f.stats.blockedHits, p5Truce: f.stats.truceBlocks }; })() : {}),
       ...(this.disasters ? (() => { const d = this.disasters!.stats(); return { disasters: d.active, disastersTotal: d.created, chains: d.chains, chainsBlocked: d.chainsBlocked, floodTiles: d.flood + d.shallow, fireTiles: d.fire, roadBlocks: d.road, permTiles: d.perm }; })() : {}),
     };
   }

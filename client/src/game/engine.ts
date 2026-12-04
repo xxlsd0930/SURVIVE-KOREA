@@ -23,6 +23,7 @@ import { act, closeBox, useSoundFor } from '../actions';
 import { sfx } from '../sfx';
 import { data } from '../data';
 import { WeatherFx, weatherAt } from './weather';
+import { drawFinalGround, drawBossAura, finalTargets } from './final';
 
 type GameStart = Extract<S2C, { t: 'gameStart' }>;
 type Snap = Extract<S2C, { t: 'snap' }>;
@@ -30,10 +31,10 @@ type Snap = Extract<S2C, { t: 'snap' }>;
 interface ChunkData { t: Uint8Array; v: number }
 interface Building { x: number; y: number; w: number; h: number; type: string; door: [number, number]; idx: number }
 interface Sample { t: number; x: number; y: number; a: number; m: number }
-interface Other { id: number; n: string; buf: Sample[]; x: number; y: number; a: number; m: number; animT: number; lastSeen: number; pr?: string; eq?: string; v?: number; st?: number; swingT: number }
+interface Other { id: number; n: string; buf: Sample[]; x: number; y: number; a: number; m: number; animT: number; lastSeen: number; pr?: string; eq?: string; v?: number; st?: number; swingT: number; nt?: number; wd?: number; pt?: number }
 /** Phase 3 NPC (서버 스냅샷 k:'n') */
 interface NpcObj { id: number; s: string; buf: Sample[]; x: number; y: number; a: number; m: number; animT: number; lastSeen: number; h: number; dead: boolean; hitT: number; atkT: number }
-export const HOSTILE_NPC = new Set(['zombie', 'runner', 'brute', 'raider', 'armed', 'rioter', 'monster']);
+export const HOSTILE_NPC = new Set(['zombie', 'runner', 'brute', 'raider', 'armed', 'rioter', 'monster', 'zero']);
 interface Veh { id: number; s: string; buf: Sample[]; x: number; y: number; a: number; sp: number; h: number; f: number; dr?: number; oc: number[]; lastSeen: number }
 interface WorldObj { id: number; k: 'c' | 'd' | 't'; x: number; y: number; s?: string; n?: string; f: number; h: number; lastSeen: number; hitT: number }
 interface PendingInput { seq: number; mx: number; my: number; run: boolean }
@@ -49,7 +50,8 @@ interface SItem { kind: SK; x: number; y: number; sx: number; sy: number; key: n
 const enum DK { SPR, WALL, FURN, SIGN, DROP, TARGET, VEH, CHAR, ME, WRECK, NPC }
 interface DRec { k: number; kind: DK; it: SItem | null; ref: any; alpha: number; sx: number; sy: number; spr: CanvasImageSource | null }
 interface Fx { x: number; y: number; text?: string; color: string; t0: number; dur: number; kind: string; item?: string }
-export interface Target { kind: 'c' | 'd' | 'v' | 'n'; id: number; label: string; x: number; y: number }
+/** Phase 5: 'dev' 제어 장치(id 0=A,1=B) · 'btn' 정상화 버튼 · 'p' 다른 생존자 치료 */
+export interface Target { kind: 'c' | 'd' | 'v' | 'n' | 'dev' | 'btn' | 'p'; id: number; label: string; x: number; y: number; verb?: string }
 
 const DT = 1 / TICK_HZ;
 const SIGN_LABEL: Record<string, [string, string]> = {
@@ -277,7 +279,7 @@ export class Engine {
         seenP.add(e.i);
         let o = this.others.get(e.i);
         if (!o) { o = { id: e.i, n: e.n || '', buf: [], x: e.x, y: e.y, a: e.a || 0, m: e.m || 0, animT: 0, lastSeen: now, swingT: -10 }; this.others.set(e.i, o); }
-        o.n = e.n || o.n; o.lastSeen = now; o.pr = e.pr; o.eq = e.eq; o.v = e.v; o.st = e.st;
+        o.n = e.n || o.n; o.lastSeen = now; o.pr = e.pr; o.eq = e.eq; o.v = e.v; o.st = e.st; o.nt = e.nt; o.wd = e.wd; o.pt = e.pt;
         o.buf.push({ t: now, x: e.x, y: e.y, a: e.a || 0, m: e.m || 0 });
         if (o.buf.length > 30) o.buf.splice(0, o.buf.length - 30);
       } else if (e.k === 'n') {
@@ -359,12 +361,13 @@ export class Engine {
     return { x: r.x, y: r.y };
   }
 
-  private modalOpen() { const s = getState(); return s.chatOpen || s.menuOpen || s.showMap || s.respawnPicking; }
+  private modalOpen() { const s = getState(); return s.chatOpen || s.menuOpen || s.showMap || s.respawnPicking || s.intro !== null || !!s.outcome; }
 
   private inputTick() {
     if (!this.spawned) return;
     const st = getState();
-    const typing = st.chatOpen || st.menuOpen || st.respawnPicking;
+    // Phase 5: 접속 안내 중·승패 확정 후(월드 정지)에는 이동 입력을 보내지 않는다
+    const typing = st.chatOpen || st.menuOpen || st.respawnPicking || st.intro !== null || !!st.outcome;
     const k = (c: string) => !typing && this.keys.has(c);
     // 조준 각도: 마우스 → 월드
     const p = this.renderPos();
@@ -438,7 +441,7 @@ export class Engine {
    */
   private findTarget(): Target | null {
     this.targetWhy = null;
-    if (!this.spawned || !this.alive || this.myVeh != null) { this.candidates = []; return null; }
+    if (!this.spawned || !this.alive || this.myVeh != null || getState().outcome) { this.candidates = []; return null; } // Phase 5: 승패 확정 후(월드 정지)에는 상호작용 없음
     const p = this.renderPos();
     const get = (x: number, y: number) => { const t = this.tileAt(x, y); return t < 0 ? T.WALL : t; };
     const cands: { t: Target; score: number }[] = [];
@@ -464,6 +467,16 @@ export class Engine {
       if (d > REACH_BOX || !lineClear(get, p.x, p.y, o.x, o.y)) continue;
       const what = o.s === 'medic' ? '치료 받기' : o.s === 'rescuer' ? '구호품 받기' : '말 걸기';
       cands.push({ t: { kind: 'n', id: o.id, label: `${data.npcNames[o.s] || o.s} · ${what}`, x: o.x, y: o.y }, score: -1 + d });
+    }
+    // Phase 5: 제어 장치·정상화 버튼 (서버 판정과 같은 거리·벽 조건) — 가장 우선
+    for (const f of finalTargets(p.x, p.y, (x, y) => lineClear(get, p.x, p.y, x, y))) cands.push({ t: { kind: f.kind, id: f.id, label: f.label, x: f.x, y: f.y, verb: f.verb }, score: -3 + f.d });
+    // Phase 5: 다른 생존자 치료 — 의료품이 있을 때만, 상자보다 뒤 (서버가 의료품을 고른다)
+    const hasMed = (getState().self?.inv ?? []).some(s => s && data.items[s.id]?.cat === 'med');
+    if (hasMed) for (const o of this.others.values()) {
+      if (o.st === 1 || o.v != null) continue;
+      const d = Math.hypot(o.x - p.x, o.y - p.y);
+      if (d > REACH_BOX || !lineClear(get, p.x, p.y, o.x, o.y)) continue;
+      cands.push({ t: { kind: 'p', id: o.id, label: `${o.n}`, x: o.x, y: o.y, verb: '치료하기' }, score: 40 + d });
     }
     cands.sort((a, b) => a.score - b.score);
     this.candidates = cands.map(c => c.t);
@@ -506,6 +519,9 @@ export class Engine {
     if (!t) { toast(this.targetWhy || '주변에 조사할 것이 없습니다'); return; }
     if (t.kind === 'v') { setState({ vehMenu: st.vehMenu === t.id ? null : t.id }); return; }
     if (t.kind === 'n') { act({ k: 'talk', npc: t.id }); return; }
+    if (t.kind === 'dev') { act({ k: 'device', id: t.id === 0 ? 'A' : 'B' }); return; }
+    if (t.kind === 'btn') { act({ k: 'button' }); return; }
+    if (t.kind === 'p') { act({ k: 'treat', target: t.id }); return; }
     sfx.play('open', 0.6);
     act({ k: 'search', box: { t: t.kind, id: t.id } });
   }
@@ -531,6 +547,7 @@ export class Engine {
       case 'Escape':
         if (st.box) closeBox();
         else if (st.invOpen || st.craftOpen || st.vehMenu != null) setState({ invOpen: false, craftOpen: false, vehMenu: null });
+        else if (st.showParty || st.showJustice) setState({ showParty: false, showJustice: false });
         else if (st.showMap) setState({ showMap: false });
         else setState({ menuOpen: !st.menuOpen });
         break;
@@ -542,8 +559,9 @@ export class Engine {
       case 'KeyF': if (this.alive) this.toggleVehicle(); break;
       case 'KeyH': if (this.myVeh != null) act({ k: 'horn' }, { quiet: true }); else toast('경적은 차량에 탑승했을 때만 쓸 수 있습니다'); break;
       case 'KeyR': toast('탄약은 공격할 때 자동으로 장전됩니다'); break;
-      case 'KeyC': toast('범죄자 목록 — Phase 4 예정'); break;
-      case 'KeyP': toast('파티 메뉴 — Phase 4 예정'); break;
+      case 'KeyC': { const open = !st.showJustice; setState({ showJustice: open, showParty: false }); if (open) net.send({ t: 'justice', op: 'view' }); break; }
+      case 'KeyP': setState({ showParty: !st.showParty, showJustice: false }); break;
+      case 'KeyJ': if (st.finalInfo) setState({ showBrief: !st.showBrief, intro: null }); break;
       case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4': case 'Digit5': case 'Digit6': this.useQuick(+e.code.slice(5) - 1); break;
     }
   };
@@ -708,7 +726,7 @@ export class Engine {
     const job = getState().self?.job;
     if (this.myVeh != null) prompt = 'F — 하차 · E — 차량 메뉴 · H — 경적';
     else if (job) prompt = `${job.label} 중… 움직이면 취소됩니다`;
-    else if (this.target) prompt = this.target.kind === 'v' ? `F — ${this.target.label} 탑승 · E — 차량 메뉴` : `E — 조사하기 (${this.target.label})${this.candidates.length > 1 ? ` · Q — 다음 대상 (${(this.cycle % this.candidates.length) + 1}/${this.candidates.length})` : ''}`;
+    else if (this.target) prompt = this.target.kind === 'v' ? `F — ${this.target.label} 탑승 · E — 차량 메뉴` : `E — ${this.target.verb ?? '조사하기'} (${this.target.label})${this.candidates.length > 1 ? ` · Q — 다음 대상 (${(this.cycle % this.candidates.length) + 1}/${this.candidates.length})` : ''}`;
     else if (this.targetWhy) prompt = this.targetWhy;
     if (prompt !== this.lastPrompt) { this.lastPrompt = prompt; setState({ prompt }); }
     // 엔진음
@@ -838,6 +856,8 @@ export class Engine {
     // 웨이포인트 (지면 표시)
     const wp = getState().waypoint;
     if (wp) { const s = toIso(wp.x, wp.y); ctx.strokeStyle = 'rgba(80,200,255,.8)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.ellipse(s.sx, s.sy, 8 + Math.sin(t * 3) * 2, 4 + Math.sin(t * 3), 0, 0, Math.PI * 2); ctx.stroke(); }
+    // Phase 5: 최종 구역 경계·장치·버튼·보스 공격 예고 (지면, 그래픽 설정과 무관하게 항상)
+    drawFinalGround(ctx, t, { x0: vx0, y0: vy0, x1: vx1, y1: vy1 });
 
     // 2) 높이 오브젝트 + 캐릭터 깊이 정렬 (청크 정적 캐시 + 재사용 레코드)
     const me = this.viewPos();
@@ -1017,12 +1037,13 @@ export class Engine {
         case DK.NPC: {
           const o = r.ref as NpcObj;
           const pal = NPC_PAL[o.s] || NPC_PAL.zombie;
-          const big = o.s === 'monster' ? 1.6 : o.s === 'brute' ? 1.25 : 1;
+          const big = o.s === 'zero' ? 2.4 : o.s === 'monster' ? 1.6 : o.s === 'brute' ? 1.25 : 1;
+          if (o.s === 'zero') drawBossAura(ctx, t, r.sx, r.sy, big);
           const hitShake = t - o.hitT < 0.2 ? Math.sin(t * 60) * 1.2 : 0;
           if (big !== 1 || hitShake) { ctx.save(); ctx.translate(r.sx + hitShake, r.sy); ctx.scale(big, big); ctx.translate(-r.sx, -r.sy); }
           this.drawChar(ctx, t, o.x, o.y, o.a, o.dead ? 0 : o.m, o.animT, pal, o.s === 'armed' ? 'rifle||helmet|' : o.s === 'raider' ? 'pipe|||' : o.s === 'rioter' ? 'bat|||' : '', o.atkT, o.dead, set.shadows);
           if (big !== 1 || hitShake) ctx.restore();
-          if (!o.dead && o.h < 100 && HOSTILE_NPC.has(o.s)) { ctx.fillStyle = '#300'; ctx.fillRect(r.sx - 8, r.sy - CHAR_H * big - 4, 16, 2); ctx.fillStyle = o.s === 'monster' ? '#b060ff' : '#e04a3a'; ctx.fillRect(r.sx - 8, r.sy - CHAR_H * big - 4, 16 * Math.max(0, o.h) / 100, 2); }
+          if (!o.dead && o.h < 100 && HOSTILE_NPC.has(o.s) && o.s !== 'zero') { ctx.fillStyle = '#300'; ctx.fillRect(r.sx - 8, r.sy - CHAR_H * big - 4, 16, 2); ctx.fillStyle = o.s === 'monster' ? '#b060ff' : '#e04a3a'; ctx.fillRect(r.sx - 8, r.sy - CHAR_H * big - 4, 16 * Math.max(0, o.h) / 100, 2); }
           break;
         }
         case DK.ME:
@@ -1076,18 +1097,21 @@ export class Engine {
         ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(s.x - w / 2, ty - fs + 1, w, fs + 3);
         ctx.fillStyle = color; ctx.fillText(name, s.x, ty);
       };
+      // Phase 4: 계정 영구 악명 = 빨간 닉네임, 수배 중 = [수배], 파티원 = 하늘색
+      const pcol = (o: Other) => (o.nt ? '#ff4a3a' : o.pt ? '#7fd8ff' : '#d8f0c8');
+      const pname = (o: Other) => `${o.wd ? '[수배] ' : ''}${o.pt ? '◆' : ''}${o.n}`;
       for (const o of this.others.values()) {
-        if (o.v != null && o.st !== 1) { const v = this.vehicles.get(o.v); if (v) label(v.x, v.y, o.n, '#d8f0c8', 4 + 10 * (v.oc.indexOf(o.id) + 1)); continue; }
-        label(o.x, o.y, o.st === 1 ? `${o.n} (사망)` : o.n, o.st === 1 ? '#c88' : '#d8f0c8');
+        if (o.v != null && o.st !== 1) { const v = this.vehicles.get(o.v); if (v) label(v.x, v.y, pname(o), pcol(o), 4 + 10 * (v.oc.indexOf(o.id) + 1)); continue; }
+        label(o.x, o.y, o.st === 1 ? `${o.n} (사망)` : pname(o), o.st === 1 ? '#c88' : pcol(o));
       }
       // NPC 이름표: 우호 NPC는 항상, 적대 NPC는 가까울 때만 (화면이 이름으로 뒤덮이지 않게)
       for (const o of this.npcs.values()) {
         if (o.dead) continue;
         const hostile = HOSTILE_NPC.has(o.s);
         if (hostile && Math.hypot(o.x - me.x, o.y - me.y) > 9) continue;
-        label(o.x, o.y, data.npcNames[o.s] || o.s, hostile ? '#ff9a8a' : '#a8e0ff', o.s === 'monster' ? 14 : o.s === 'brute' ? 5 : 0);
+        label(o.x, o.y, data.npcNames[o.s] || o.s, hostile ? '#ff9a8a' : '#a8e0ff', o.s === 'zero' ? 34 : o.s === 'monster' ? 14 : o.s === 'brute' ? 5 : 0);
       }
-      if (this.spawned) label(me.x, me.y, getState().profile?.name || '나', '#9cc8ff', this.myVeh != null ? 4 : 0);
+      if (this.spawned) { const meRed = getState().mapPlayers.some(p => p.me && p.red); label(me.x, me.y, getState().profile?.name || '나', meRed ? '#ff4a3a' : '#9cc8ff', this.myVeh != null ? 4 : 0); }
     }
     if (wp && this.spawned) this.drawWaypointArrow(wp, me);
   }

@@ -31,6 +31,10 @@ export class WorldMutation {
   /** 통계 (F3·테스트) */
   changes = 0;
   private repairQueue: { idx: number; at: number }[] = [];
+  /** Phase 5: 보호 구역 (최종 구역 개방 이후 통제센터 단지). true 인 칸은 새 재난 변경을 받지 않는다 (기존 변경의 해제·복구는 그대로) */
+  protect: ((x: number, y: number) => boolean) | null = null;
+  /** 보호 구역 때문에 거부한 변경 수 */
+  protectedSkips = 0;
 
   constructor(private world: MutableWorld) {}
 
@@ -78,6 +82,7 @@ export class WorldMutation {
   /** 일시 레이어 올리기. 통행 불가 도로 손상 위·불 붙지 않는 곳(화재)은 거부. 침수는 같은 칸의 화재를 끈다 */
   placeTemp(x: number, y: number, src: number, layer: TempLayer): boolean {
     if (!this.inb(x, y)) return false;
+    if (this.protect?.(x, y)) { this.protectedSkips++; return false; }
     const i = WorldMutation.idx(x, y);
     this.remember(i, x, y);
     const g = this.groundAt(x, y);
@@ -111,6 +116,7 @@ export class WorldMutation {
   /** 영구 손상 (불탄 땅·붕괴 잔해) */
   setPerm(x: number, y: number, tile: number) {
     if (!this.inb(x, y)) return;
+    if (this.protect?.(x, y)) { this.protectedSkips++; return; }
     const i = WorldMutation.idx(x, y);
     this.remember(i, x, y);
     this.perm.set(i, tile);
@@ -120,6 +126,7 @@ export class WorldMutation {
   /** 도로 손상 — repairAt(초) 이후 응급 복구 */
   setRoad(x: number, y: number, tile: number, src: number, repairAt: number): boolean {
     if (!this.inb(x, y)) return false;
+    if (this.protect?.(x, y)) { this.protectedSkips++; return false; }
     const i = WorldMutation.idx(x, y);
     this.remember(i, x, y);
     const ex = this.road.get(i);

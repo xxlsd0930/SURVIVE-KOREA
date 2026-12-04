@@ -66,12 +66,13 @@ export class Player {
     this.alive = me.alive !== false;
   }
 
-  meSnap(world: World, sim: GameSim, now: number): MeSnap {
+  meSnap(world: World, sim: GameSim, _now: number): MeSnap {
     const m = sim.me(this.id);
     const base: MeSnap = {
       id: this.id, spawned: this.spawned, x: this.x, y: this.y,
       region: this.hasChar ? world.placeName(this.x, this.y) : null,
-      protect: Math.max(0, Math.ceil((this.protectUntil - now) / 1000)),
+      // Phase 4: 출생 보호는 방 서버 시간(GameSim) 기준 — PvP 판정과 HUD 가 같은 값을 쓴다
+      protect: Math.ceil(sim.protectLeft(this.id)),
     };
     if (m) Object.assign(base, { alive: m.alive, st: m.st, sm: m.sm, cr: m.cr, veh: m.veh ?? null });
     return base;

@@ -231,3 +231,59 @@ export class GameSim {
 
 ## P3-5. 방 루프
 `Room.startLoop`: 목표 시각을 따라가는 `setTimeout` 루프 (밀린 틱 최대 4개 따라잡기, 더 밀리면 포기). `setInterval` 은 Windows 에서 50ms 요청이 57~59ms 가 되어 고정 dt 시뮬레이션이 느려졌다.
+
+# Phase 5 구조 (2026-12-04)
+
+## P5-1. 새 모듈
+| 모듈 | 역할 |
+|---|---|
+| `server/final/config.ts` | `data/phase5.json`(밸런스, 서버 전용)·`data/story.json`(문구, 클라이언트 공개) 로더, 환경 변수 |
+| `server/final/Arena.ts` | 통제센터 배치(휴전 구역·전투 공간·장치·버튼·출입구) + 도보 BFS 도달성·보스 크기 검증 |
+| `server/final/FinalSim.ts` | 단계 상태 기계·보스 AI·공격 예고·장치·버튼·휴전 판정·기여도 집계 (`GameSim.final`) |
+| `server/final/MatchOutcome.ts` | sessionId·승리 대상·승패 1회 확정·시상·업적·저장/재시도·수신자별 결과 (`Room.outcome`) |
+| `client/src/game/final.ts` | 바닥(구역·장치·버튼)·예고·보스 오라·지도 표시, 상호작용 대상 |
+| `client/src/ui/Final.tsx` | 접속 안내(뉴스→경고→목표), J 목표 안내, 목표 추적기, 보스 HUD, 엔딩, 결과 화면 |
+
+상세 규칙: `docs/BOSS_SYSTEM.md`, `docs/MATCH_OUTCOME_SYSTEM.md`, `docs/ACHIEVEMENT_SYSTEM.md`, `docs/DATABASE_MIGRATION.md`, 밸런스 `docs/PHASE5_BALANCE.md`.
+
+## P5-2. 연결 지점
+- **SimCore**
+  - `core.p5`(P5Hooks): `onHeal` `onPvpHit` `onNpcKill` `onLoot` `onTrade`. 기존 시스템은 이 훅만 호출하고 FinalSim을 직접 알지 못한다.
+  - `core.spawnBlocked`: 출생·재출생 금지 위치.
+- **NpcManager**
+  - 보스는 `ai: 'boss'` NPC로 등록된다. 피해는 `NpcManager.damage`에서 `FinalSim.bossDamage`로 간다.
+  - `spawnFilter`: 개방 후 구역 안 일반 NPC 생성 금지.
+- **Justice**: `JusticeHost.truce(att, vic)`를 가장 먼저 검사한다. 휴전으로 막힌 공격은 근거 'truce'로 기록된다.
+- **WorldMutation**: `protect(x, y)`가 개방 후 구역 안 재난 지형 변경을 막는다.
+- **틱 순서**: … → 재난 → NPC → `final.tick`(보스·예고 판정·장치·버튼·기여 샘플) → 캐릭터 …
+- **Room**
+  - `attachFinal`이 개방·처치·버튼 완료 콜백을 연결한다.
+  - 승패 확정 후 `frozen`이 되어 행동·입력·파티·거래를 거부한다. 스냅샷은 유지한다.
+  - `endingSec` 뒤 `end()`.
+
+## P5-3. 프로토콜 추가
+- **S2C**
+  - `final`: 단계·보스·장치·버튼·예고 `hz`. 최대 4Hz, 바뀔 때만 보낸다. 예고는 통제센터 110타일 안 또는 미출생자에게만 보낸다.
+  - `outcome`: 수신자별 `MatchResult`.
+  - `gameStart`에 `sessionId`·`final`(FinalInfo: bossAt·구역·장치·버튼·모드)이 붙는다.
+  - `sessionEnd`에 `results`가 붙는다.
+- **C2S Action**
+  - `{k:'device', id:'A'|'B'}`, `{k:'button'}`, `{k:'treat', target}`.
+  - 서버는 거리·벽·차량·작업·단계를 검증하고, 치료는 의료품을 서버가 고른다.
+- **화이트리스트**: `/data/story.json`. `phase5.json`은 공개하지 않는다.
+- **FxKind**: `shield` `bossDie` `deviceOk` `normalize` `treat`.
+
+## P5-4. 환경 변수·개발 훅
+- `SK_PHASE5=0`: Phase 5를 끈다. 30분 종료만 있는 Phase 4 동작.
+- `SK_BOSS_MODE=small`: 2인 테스트 서버.
+- `SK_BOSS_AT=초`: 보스 시각을 바꾼다. 이 서버의 결과는 개발 테스트로 저장된다.
+- 개발 훅(`SK_TEST_HOOKS=1` 전용): `p5Info`(읽기 전용) `p5Activate` `p5BossHp` `p5Attack` `p5Kill` `p5Weak` `p5Time` `p5Tp`.
+  - 읽기 전용이 아닌 훅을 쓰면 `MatchOutcome.taint`에 기록되어 결과가 개발 테스트로 저장된다(전적·업적 미반영).
+  - 순간이동은 이동 기록·이동 업적에서 제외된다.
+
+## P5-5. 클라이언트 상태
+- `store`: `sessionId` `finalInfo` `final` `outcome` `intro('news'|'warn'|'brief'|null)` `showBrief` `endingDone`.
+- 접속 안내는 `localStorage sk.intro.<sessionId>`로 세션당 1회만 띄운다.
+  - 같은 세션에 재접속하면 다시 띄우지 않는다.
+  - J로 언제든 다시 연다.
+- 안내 중이거나 승패 확정 후에는 이동 입력을 보내지 않고(`typing`), 상호작용 대상도 고르지 않는다.

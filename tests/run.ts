@@ -40,6 +40,18 @@ async function main() {
     ['Server 스모크(가상 클라이언트 2)', 'smoke2.js', []],
     ['탐색 점검(물리·출입·세션·퍼징)', 'explore.js', []],
   ];
+  // Phase 4 스위트는 Phase 4 기능이 켜져 있을 때만 (SK_PHASE4=0 기준선 실행에서는 "미실행"으로 표시)
+  if (process.env.SK_PHASE4 === '0') console.log('\n[미실행] Phase 4 단위·Phase 4 스모크 — SK_PHASE4=0 (Phase 4 꺼짐 기준선)');
+  else suites.push(
+    ['Phase 4 단위(PvP·정당방위·현상금·파티·거래·지도)', 'phase4.test.js', []],
+    ['Phase 4 스모크(실서버·WebSocket·정원 20)', 'smoke4.js', []],
+  );
+  // Phase 5 스위트 (SK_PHASE5=0 이면 미실행)
+  if (process.env.SK_PHASE5 === '0') console.log('\n[미실행] Phase 5 단위·Phase 5 스모크 — SK_PHASE5=0 (Phase 5 꺼짐 기준선)');
+  else suites.push(
+    ['Phase 5 단위(보스·장치·버튼·휴전·결과·DB v3)', 'phase5.test.js', []],
+    ['Phase 5 스모크(실서버·WebSocket)', 'smoke5.js', []],
+  );
   for (const [name, file, args] of suites) {
     console.log(`\n▶ ${name} (${file})`);
     const t0 = Date.now();

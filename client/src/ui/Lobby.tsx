@@ -44,7 +44,7 @@ export function Lobby() {
             {s.lobbyPlayers.map(p => (
               <div key={p.id} style={{ display: 'grid', gridTemplateColumns: '1fr 80px 80px 90px 70px', padding: '8px 12px', borderBottom: '1px solid #222', alignItems: 'center', background: p.id === s.you ? 'rgba(74,163,255,.08)' : undefined }}>
                 <span style={{ color: p.notoriety ? '#ff5a4a' : undefined }}>{p.host && <span title="방장" style={{ color: '#e8b84a' }}>★ </span>}{p.name}{p.id === s.you && <span style={{ color: '#8b8b84' }}> (나)</span>}</span>
-                <span style={{ color: '#8b8b84' }} title="악명 시스템은 Phase 4 예정">{p.notoriety || '—'}</span>
+                <span style={{ color: p.notoriety ? '#ff4a3a' : '#8b8b84' }} title="계정 영구 악명 (불법 살해 기록)">{p.notoriety ? '악명' : '—'}{p.wanted ? ' · 수배' : ''}</span>
                 <span style={{ color: p.ready ? '#8fd08f' : '#8b8b84' }}>{p.ready ? '준비 완료' : '대기'}</span>
                 <span style={{ color: p.connected ? '#8fd08f' : '#f08a70' }}>{p.connected ? '● 접속' : '○ 끊김'}</span>
                 <span style={{ fontSize: 13 }}>{p.connected ? `${p.ping}ms` : '-'}</span>

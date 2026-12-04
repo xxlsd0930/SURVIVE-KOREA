@@ -1,0 +1,71 @@
+{
+  "_note": "Phase 5 최종 보스·통제센터·정상화 버튼·승패·기여도·업적 밸런스 (게임 디자인 초기값, 실제 플레이로 조정 예정). 시간 단위 초, 거리 단위 타일(MAP_SCALE 적용 후 실제 타일). 근거·설명: docs/PHASE5_BALANCE.md",
+  "timeline": {
+    "_note": "세션 시작 기준 서버 경과 시간. bossAt 이후 최종 구역 개방·보스 등장. 세션 길이는 기존 SESSION_SEC(30분)을 그대로 쓴다 (별도 타이머 없음)",
+    "bossAt": 1020,
+    "endingSec": 9,
+    "reconnectGraceSec": 120,
+    "noRespawnAfterBoss": true
+  },
+  "arena": {
+    "_note": "통제센터 지도 생성(server/world/gen.ts 7단계)의 기존 배치를 그대로 쓴다. zoneHalf = 휴전 구역(바리케이드 외곽 단지) 반폭·반높이(타일). 장치는 중앙 건물 안 좌우, 버튼은 중앙 비워 둔 자리",
+    "zoneHalf": [52, 44],
+    "spawnBlockMargin": 16,
+    "deviceOffsetX": 0.36,
+    "bossSpawnOffsetY": -6,
+    "deviceClear": 3.5,
+    "buttonClear": 3.5
+  },
+  "modes": {
+    "_note": "서버가 정한다 (클라이언트는 바꿀 수 없음). normal: 일반 서버 / small: 2인 테스트 서버(SK_BOSS_MODE=small) / practice: 연습 모드 방(1인, 장치 순차 조작 허용, 전적·현상금·업적 영향 없음)",
+    "normal": { "hp": 2600, "hpPerExtra": 0.18, "hpMulMax": 2.0, "baseParticipants": 3, "holdSec": 4, "syncWindow": 5, "weakenSec": 12, "deviceCd": 18, "suppressSec": 10, "summonMax": 10, "dmgMul": 1.0, "cdMul": 1.0 },
+    "small": { "hp": 1500, "hpPerExtra": 0.18, "hpMulMax": 1.6, "baseParticipants": 2, "holdSec": 3, "syncWindow": 8, "weakenSec": 18, "deviceCd": 14, "suppressSec": 12, "summonMax": 6, "dmgMul": 0.85, "cdMul": 1.15 },
+    "practice": { "hp": 700, "hpPerExtra": 0, "hpMulMax": 1.0, "baseParticipants": 1, "holdSec": 3, "syncWindow": 40, "weakenSec": 20, "deviceCd": 10, "suppressSec": 14, "summonMax": 4, "dmgMul": 0.5, "cdMul": 1.4 }
+  },
+  "boss": {
+    "radius": 1.05,
+    "speed": 1.6,
+    "rageSpeed": 2.1,
+    "sight": 40,
+    "phase2At": 0.7,
+    "phase3At": 0.3,
+    "armor": 0,
+    "stuckSec": 2.0,
+    "phaseInvulnSec": 2.5,
+    "minAttackGap": 2.6,
+    "maxGroundZones": 3,
+    "zoneSpacing": 2.0
+  },
+  "attacks": {
+    "_note": "warn = 예고 시간(피해 전 회피 시간), dur = 지속 영역 시간, r = 반경, dmg = 1회 피해, dps = 지속 피해(초당). 모든 피해는 서버가 판정. phases = 사용 단계. cd = 같은 공격 재사용 대기",
+    "quake":  { "name": "지진 충격파", "phases": [1, 2, 3], "warn": 2.0, "r": 6.5, "dmg": 22, "cd": 9, "weight": 3 },
+    "charge": { "name": "돌진", "phases": [1, 2, 3], "warn": 1.5, "len": 16, "w": 1.1, "speed": 14, "dmg": 26, "cd": 11, "weight": 2 },
+    "summon": { "name": "변이체 소환", "phases": [2, 3], "warn": 1.2, "count": [3, 5], "ids": [["zombie", 6], ["runner", 3], ["brute", 1]], "cd": 16, "weight": 2 },
+    "infect": { "name": "감염 지대", "phases": [2, 3], "warn": 1.3, "dur": 10, "r": 3.5, "infectPerSec": 6, "dps": 2, "cd": 12, "weight": 2 },
+    "fire":   { "name": "화염 지대", "phases": [3], "warn": 1.3, "dur": 8, "r": 3.2, "dps": 9, "cd": 10, "weight": 2 },
+    "rage":   { "name": "재앙의 폭주", "phases": [3], "comboGap": 1.6, "gapMul": 0.75 }
+  },
+  "devices": {
+    "reach": 2.2,
+    "_note": "holdSec·syncWindow·weakenSec·deviceCd·suppressSec 는 modes 에서. 한 장치에 조작자 1명, 한 사람은 한 장치만"
+  },
+  "button": { "reach": 2.4, "holdSec": 3 },
+  "truce": { "enabled": true },
+  "contribution": {
+    "_note": "개인 기여도 점수 가중치 (결과 화면). 실제로 집계되는 항목만. healCapPerTargetPerMin = 같은 대상 1분당 치료 기여 상한(서로 때리고 치료하는 농사 방지)",
+    "w": { "bossDmg": 0.05, "summonKill": 4, "hostileKill": 1.5, "deviceOp": 25, "heal": 0.25, "cure": 0.3, "tradeShare": 4, "passengerKm": 1.5, "survivalMin": 1, "km": 0.6, "regions": 2, "disasters": 1.5, "loot": 0.15, "death": -3, "bossTime": 0.2, "button": 60 },
+    "healCapPerTargetPerMin": 60,
+    "harmWindowSec": 120,
+    "bossParticipateDmgPct": 0.02
+  },
+  "achievements": {
+    "first_savior": { "name": "대한민국의 첫 구원자", "desc": "처음으로 공동 승리" },
+    "last_hope": { "name": "마지막 희망", "desc": "세상 정상화 버튼을 처음으로 작동" },
+    "zero_slayer": { "name": "재앙의 종결자", "desc": "최종 보스 처치에 처음으로 참여" },
+    "busan_to_seoul": { "name": "부산에서 서울까지", "desc": "부산에서 태어난 그 생명으로 서울 통제센터에 도착하고 승리" },
+    "survival_doctor": { "name": "생존 전문의", "desc": "한 판에 다른 생존자를 100 이상 치료", "heal": 100 },
+    "problem_solver": { "name": "재앙의 해결사", "desc": "제어 장치 협동 조작 성공" },
+    "deathless": { "name": "끝까지 살아남기", "desc": "한 번도 죽지 않고 승리" },
+    "burdened_hero": { "name": "과거를 짊어진 영웅", "desc": "영구 악명 상태로 공동 승리 + 보스 전투 실질 참여", "dmgPct": 0.05 }
+  }
+}

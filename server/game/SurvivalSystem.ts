@@ -3,7 +3,7 @@
 import { TILES } from '../../shared/tiles';
 import { ITEMS } from '../data';
 import { BAL } from './config';
-import { SimCore, Character, clamp, r3 } from './core';
+import { SimCore, Character, HitRef, clamp, r3 } from './core';
 import { lvBonus } from './ProgressionSystem';
 import { totalWeight, maxWeight } from './InventorySystem';
 import { applyDamage } from './DamageSystem';
@@ -57,7 +57,8 @@ export function tickSurvival(core: SimCore, c: Character, dt: number) {
   if (c.bleed > 0) {
     applyDamage(core, c, c.bleed * dt, 'bleeding', { silent: true });
     c.bleed = Math.max(0, c.bleed - S.bleedDecay * dt);
-  }
+    if (c.bleed <= 0) c.bleedBy = null; // 출혈이 멈추면 귀속도 끝
+  } else if (c.bleedBy) c.bleedBy = null; // 붕대·의료진 치료로 멈춘 경우
 
   // 체온 (Phase 3: env.ambientAt 를 재난이 덮어씀)
   const warmth = c.equip.body ? (ITEMS[c.equip.body.id]?.armor?.warmth ?? 0) : 0;
@@ -127,4 +128,5 @@ export function updateIndoor(core: SimCore, c: Character) {
 
 /** Phase 3 인터페이스 */
 export function addInfection(c: Character, amount: number) { c.infection = clamp(c.infection + amount, 0, 100); }
-export function addBleed(c: Character, rate: number) { c.bleed = Math.min(3, c.bleed + rate); }
+/** 출혈 추가. by = 서버가 귀속을 확인한 PvP 피격(Phase 4). 다른 원인(NPC·사고·재난)이 섞이면 귀속을 지운다 */
+export function addBleed(c: Character, rate: number, by?: HitRef | null) { c.bleed = Math.min(3, c.bleed + rate); c.bleedBy = by ?? null; }

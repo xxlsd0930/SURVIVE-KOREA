@@ -213,11 +213,14 @@ export class World {
     return '교외';
   }
 
-  spawnPoint(regionId: string, avoid: { x: number; y: number }[], rng: () => number = Math.random): { x: number; y: number } | null {
+  spawnPoint(regionId: string, avoid: { x: number; y: number }[], rng: () => number = Math.random, blocked?: (x: number, y: number) => boolean): { x: number; y: number } | null {
     const rg = this.gen.regions.find(r => r.def.id === regionId);
     if (!rg || !rg.spawnPts.length) return null;
-    const ok = rg.spawnPts.filter(([x, y]) => avoid.every(a => Math.hypot(a.x - x, a.y - y) >= 25));
-    const pool = ok.length ? ok : rg.spawnPts;
+    // 주차 차량 위 출생 방지: 차체와 겹치는 출생점은 뺀다 (모두 겹치면 원래 목록 사용)
+    const free = blocked ? rg.spawnPts.filter(([x, y]) => !blocked(x, y)) : rg.spawnPts;
+    const base = free.length ? free : rg.spawnPts;
+    const ok = base.filter(([x, y]) => avoid.every(a => Math.hypot(a.x - x, a.y - y) >= 25));
+    const pool = ok.length ? ok : base;
     const [x, y] = pool[Math.floor(rng() * pool.length)];
     return { x, y };
   }
